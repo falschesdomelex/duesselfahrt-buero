@@ -70,23 +70,39 @@ Der Kippschalter oben links wechselt zwischen der flachen Ansicht (2D) und dem b
 | `W` `A` `S` `D` oder Pfeiltasten | laufen, mit `Umschalt` rennen |
 | Ziehen mit der Maus, Mausrad | umsehen, näher und weiter weg |
 | Klick auf den Boden, eine Person oder ein Schild | dorthin laufen, Personen gleich ansprechen |
-| `E` | ansprechen, noch einmal `E` zum Schreiben; hinsetzen, Kaffee holen, am Automaten spielen |
-| `1`, `2` | winken, tanzen |
+| `E` | ansprechen, noch einmal `E` zum Schreiben; hinsetzen, Kaffee holen, Skateboard nehmen, Lichtschalter und alles andere benutzen |
+| `Q` | die zweite Möglichkeit, zum Beispiel mit einem Agent reden, trinken oder aufstehen |
+| Leertaste | springen, auch auf dem Skateboard |
+| `F`, `0` bis `9` | Emotes: Auswahl öffnen oder direkt loslegen |
 | `Escape` | zurück aus dem Textfeld, dem Automaten oder der Übersicht |
 
 Auf dem Handy gibt es dafür ein Steuerkreuz und Knöpfe. Sind beide im 3D-Raum, sehen sie sich live laufen, sitzen und winken.
 Der Server merkt sich diese Orte nur im Speicher, solange die Verbindung besteht. In der Datenbank stehen sie nicht.
 
+### Was es dort gibt
+
+- **Kinoecke:** Hinsetzen und `E` drücken, YouTube-Link einfügen. Beide sehen dasselbe Video zur selben Zeit. Es läuft über das
+  YouTube-Konto, das im Browser angemeldet ist, sofern der Browser das in eingebetteten Videos zulässt. Videos, die nur auf YouTube
+  laufen dürfen, bleiben gesperrt. `frame-src` in der Sicherheitsregel erlaubt dafür genau `www.youtube.com`.
+- **Regal:** In beiden Eckbüros stehen alle Berichte, je Monat ein Buch.
+- **To-do-Liste:** Am eigenen Schreibtisch hinsetzen und `E` drücken. Nur für die beiden Chefs, das Team und Claude sehen sie nicht.
+- **Sprechen:** Der Browser wandelt Worte in Text um, Chrome schickt den Ton dafür an Google. Die Agents antworten mit Browserstimmen.
+  Ohne API-Key wissen sie nur, was im Büro steht (`server/plausch.ts`), und sagen es, wenn eine Frage mehr braucht.
+- **Musik und Geräusche** entstehen im Browser und lassen sich unter „Ton“ einzeln abschalten.
+
+Licht, Klimaanlage und Fernseher merkt sich der Server nur im Speicher, die To-do-Liste steht in der Datenbank.
+
 ## Ohne API-Key
 
 Beide können sofort Aufträge schicken. Jeder wartet, bis der Inhaber ihn bestätigt:
 
-1. In „Einsicht“ den Auftrag lesen und auf „Bestätigen“ klicken, oder auf „Ablehnen“.
-2. Die Claude-App öffnet sich mit dem fertigen Text (`claude://code/new`). Den Spielordner bestätigen und den Text absenden.
+1. In „Einsicht“ den Auftrag lesen und auf „Bestätigen“ klicken, oder auf „Ablehnen“. Mehr ist erst einmal nicht nötig.
+2. Bestätigtes sammelt sich. „Alle in einem Chat starten“ öffnet die Claude-App mit allen Aufträgen (`claude://code/new`),
+   „Für offenen Chat kopieren“ nimmt sie in eine Sitzung mit, die schon läuft.
 3. Claude arbeitet auf dem PC des Inhabers und meldet das Ergebnis zurück (siehe nächster Abschnitt). Sonst „Erledigt melden“.
 
 Das Büro startet dabei nie von allein eine Sitzung über das Claude-Abo. Ein Abo ist nur für den eigenen Gebrauch, automatische
-Aufträge anderer brauchen einen API-Key. Sobald er eingetragen ist, übernimmt das Team die wartenden Aufträge.
+Aufträge anderer brauchen einen API-Key. Sobald er eingetragen ist, genügt „Bestätigen“, und das Team fängt ohne Chat an.
 
 ## Eigene Claude-Sitzungen zeigen
 
@@ -94,6 +110,17 @@ Aufträge anderer brauchen einen API-Key. Sobald er eingetragen ist, übernimmt 
 Server erlaubt `node server/pctoken.ts <Prüfwert>` genau diesen PC (im Container `buero-portal`). Das Büro zeigt dann Projekt,
 Tätigkeit und Dateiname. Eingaben, Befehle und Inhalte bleiben auf dem PC, andere Ordner heißen nur „Anderes Projekt“, und
 Dateien mit Geheimnissen erscheinen als „geschützte Datei“. `node pc/einrichten.mjs entfernen` nimmt die Hooks wieder heraus.
+
+## Das Team als Subagents in Claude
+
+Ist ein PC verbunden, legt der Hook alle Agents des Büros als Subagents an (`~/.claude/agents/buero-….md`). Einstellen, Umbenennen und
+Entfernen im Büro kommt mit der nächsten Eingabe in Claude an, von Hand mit `node ~/.duesselfahrt-buero/team.mjs`. In einer Sitzung
+ruft man sie mit `@agent-buero-vorname-nachname`, bei Büro-Aufträgen kennt Claude das Team von selbst. Arbeitet jemand, zeigt der
+Schreibtisch Tätigkeit und Dateiname. Nach dem allerersten Verbinden eine neue Claude-Sitzung öffnen, laufende sehen die Agents nicht.
+
+- Vom Server kommen nur Nummer, Name und Rolle. Was die Subagents dürfen und sollen, steht in `pc/team.mjs` auf dem PC.
+- Sie arbeiten in der Sitzung des Inhabers und über dessen Abo. Das Büro startet sie nie von allein.
+- Ein Lauf mit API-Key geht in der Anzeige vor. Eigene Dateien in `~/.claude/agents` bleiben unberührt.
 
 ## Partner einladen
 
@@ -147,7 +174,7 @@ eigenes mit Passwort und Einmalcode. Es gibt immer höchstens ein Konto je Rolle
 - `public/` Oberfläche. `buero3d.js` ist der begehbare Raum, `etage.js` der Grundriss mit den Möbeln, `laufen.js`
   Wege und Hindernisse, `automat.js` das kleine Spiel im Automaten, `bauteile3d.js` Figuren und Schreibtische. `figur.js` und `raum.js` zeichnen die flache Ansicht,
   `punkte.js` die Punktwolken und das Licht. Three.js liegt bei, Lizenz in `three.LICENSE.txt`
-- `pc/` Hooks für die eigenen Claude-Sitzungen, `partner/` Startdatei für den Partner
+- `pc/` Hooks für die eigenen Claude-Sitzungen und das Team als Subagents (Anzeige dazu in `server/pcteam.ts`), `partner/` Startdatei für den Partner
 - `test/` automatische Tests, Start mit `npm test`
 - `daten/` Datenbank und Testzugang, gehört nicht in ein Repository
 

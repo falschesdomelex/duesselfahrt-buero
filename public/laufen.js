@@ -132,13 +132,13 @@ export class Grundriss {
 export class Spur {
   constructor(verzug = 170) { this.verzug = verzug; this.p = []; }
   /** jetzt ist die eigene Uhr, t die des Servers. Stockt der Rechner, kommen viele Meldungen auf einmal; mit der Serverzeit behalten sie ihren Abstand. */
-  neu({ x, z, r, t: gesendet }, jetzt) {
+  neu({ x, z, r, y = 0, t: gesendet }, jetzt) {
     let t = jetzt;
     if (gesendet) { this.versatz = Math.min(jetzt - gesendet, (this.versatz ?? Infinity) + 2); t = gesendet + this.versatz; }
     const l = this.p.at(-1);
     if (l && Math.hypot(l.x - x, l.z - z) > 5) this.p = []; // Sprung
     else if (l && t - l.t > 260) this.p.push({ ...l, t: t - 120 }); // stand eine Weile still
-    this.p.push({ x, z, r, t });
+    this.p.push({ x, z, r, y, t });
     if (this.p.length > 24) this.p.shift();
   }
   bei(t) {
@@ -147,7 +147,7 @@ export class Spur {
     const a = p[0], b = p[1];
     if (!b || t <= a.t) return a;
     const k = Math.min(1, (t - a.t) / Math.max(1, b.t - a.t));
-    return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, r: a.r + winkel(a.r, b.r) * k };
+    return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, r: a.r + winkel(a.r, b.r) * k, y: a.y + (b.y - a.y) * k };
   }
   get ruht() { return this.p.length < 2; }
 }

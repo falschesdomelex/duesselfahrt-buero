@@ -23,6 +23,8 @@ export interface Auftrag {
   /** „auftrag“ kommt von den Chefs. Alles andere sind Läufe einzelner Agents, die zu einem Auftrag gehören können. */
   art: 'auftrag' | 'plan' | 'arbeit' | 'pruefung' | 'gespraech' | 'selbst'; gruppe: number | null;
   text: string; dateien: string[]; nach: number[]; runde: number; bericht: string; warum: string;
+  /** Der Inhaber hat dem Start zugestimmt. Eigene Aufträge brauchen das nicht. */
+  bestaetigt: number;
   /** Bei Rückfragen aus dem Team: „Lauf:Frage“, wohin die Antwort geht. */
   antwort: string;
 }
@@ -70,7 +72,7 @@ create index if not exists buchungen_tag on buchungen(tag);
 const AGENT_FELDER = ['vorname', 'nachname', 'herkunft', 'rolle', 'aussehen', 'status', 'auftrag_id',
   'schritt_nr', 'schritte', 'datei', 'diff', 'hinweis'] as const;
 const JSON_FELDER = new Set(['aussehen', 'schritte', 'diff']);
-const AUFTRAG_FELDER = ['status', 'agent_id', 'freigabe', 'kosten', 'text', 'runde', 'bericht', 'warum'] as const;
+const AUFTRAG_FELDER = ['status', 'agent_id', 'freigabe', 'kosten', 'text', 'runde', 'bericht', 'warum', 'bestaetigt'] as const;
 
 const TAG = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' });
 /** Kalendertag in Düsseldorf, zum Beispiel 2026-12-30. */
@@ -88,7 +90,7 @@ export class Speicher {
     // Ab Stufe 3: Aufträge bestehen aus Plan, Aufgaben und Prüfung.
     const leer = "text not null default ''", null0 = 'integer not null default 0', liste = "text not null default '[]'";
     for (const [name, art] of [['nur_lesen', null0], ['freigabe', leer], ['ergebnis', leer], ['kosten', 'real not null default 0'],
-      ['art', leer], ['gruppe', 'integer'], ['text', leer], ['dateien', liste], ['nach', liste], ['runde', null0], ['bericht', leer], ['warum', leer], ['antwort', leer]]) {
+      ['art', leer], ['gruppe', 'integer'], ['text', leer], ['dateien', liste], ['nach', liste], ['runde', null0], ['bericht', leer], ['warum', leer], ['antwort', leer], ['bestaetigt', null0]]) {
       if (!da.has(name)) this.db.exec(`alter table auftraege add column ${name} ${art}`);
     }
     this.db.exec("update auftraege set art = case when nur_lesen = 1 then 'gespraech' else 'auftrag' end where art = ''");

@@ -35,10 +35,10 @@ function strom(c: string) {
 test('Zwei Personen sehen sich, und wer geht, verschwindet', async () => {
   const a = cookie('inhaber'), b = cookie('partner'), A = strom(a), B = strom(b);
   await Promise.all([A.offen, B.offen]);
-  assert.equal((await ruf('/api/raum', a, { x: 1.234, z: -2, r: 0.5, h: 2, k: true })).status, 204);
+  assert.equal((await ruf('/api/raum', a, { x: 1.234, z: -2, r: 0.5, h: 2, k: 1, y: 0.456, s: 2 })).status, 204);
   await B.bis(() => B.alle.length === 1);
   const { t, ...erste } = B.alle[0]; assert.ok(Math.abs(Date.now() - t) < 5000);
-  assert.deepEqual(erste, { id: konto('inhaber'), x: 1.23, z: -2, r: 0.5, h: 2, k: true });
+  assert.deepEqual(erste, { id: konto('inhaber'), x: 1.23, z: -2, r: 0.5, h: 2, k: 1, y: 0.46, s: 2 });
   assert.equal(A.alle.length, 0, 'die eigene Bewegung kommt nicht zurück');
   assert.deepEqual((await (await ruf('/api/zustand', b)).json() as any).raum, [erste]);
   await ruf('/api/raum', a, { weg: true });
@@ -53,11 +53,11 @@ test('Zwei Personen sehen sich, und wer geht, verschwindet', async () => {
 
 test('Unsinnige Positionen und Fremde werden abgewiesen', async () => {
   const b = cookie('partner'), B = strom(b); await B.offen;
-  for (const d of [{}, { x: '1', z: 0, r: 0 }, { x: 1e9, z: 0, r: 0 }, { x: null, z: 0, r: 0 }]) assert.equal((await ruf('/api/raum', b, d)).status, 400);
+  for (const d of [{}, { x: '1', z: 0, r: 0 }, { x: 1e9, z: 0, r: 0 }, { x: null, z: 0, r: 0 }, { x: 0, z: 0, r: 0, y: 'hoch' }]) assert.equal((await ruf('/api/raum', b, d)).status, 400);
   assert.equal((await ruf('/api/raum', '', { x: 0, z: 0, r: 0 })).status, 401);
-  assert.equal((await ruf('/api/raum', b, { x: 0, z: 0, r: 0, h: 99, k: 'ja' })).status, 204);
+  assert.equal((await ruf('/api/raum', b, { x: 0, z: 0, r: 0, h: 99, k: 'ja', y: 99, s: 7 })).status, 204);
   const o = (await (await ruf('/api/zustand', b)).json() as any).raum[0];
-  assert.equal(o.h, 0); assert.equal(o.k, false);
+  assert.equal(o.h, 0); assert.equal(o.k, 0); assert.ok(o.y <= 3); assert.equal(o.s, 0);
   B.zu();
 });
 

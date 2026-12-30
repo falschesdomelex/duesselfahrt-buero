@@ -6,7 +6,9 @@ import { gzipSync } from 'node:zlib';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { Anmeldesperre, LEERER_HASH, hashPasswort, pruefePasswort, pruefeTotp, tokenHash } from './auth.ts';
-import { begonnen } from './echt.ts';
+import { Echtbetrieb, begonnen } from './echt.ts';
+import { berichte, Dinge, SPALTEN, Todos } from './gemeinsam.ts';
+import { PcTeam, kennungen, schild, type Einsatz } from './pcteam.ts';
 import { Sitzungen } from './sitzungen.ts';
 import { HERKUENFTE, OPTIONEN, pruefeAussehen, zufallsAussehen, zufallsName } from './aussehen.ts';
 import { ROLLEN, Simulation, type Ausgang, type Betrieb } from './simulation.ts';
@@ -17,6 +19,8 @@ const TYPEN: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
 };
+/** So viele Haltungen und Emotes kennt public/haltung.js. */
+const HALTUNGEN = 15;
 const OEFFENTLICH = new Set(['/login.html', '/login.js', '/stil.css', '/punkte.js', '/uebergabe.js', '/schrift.woff2', '/schrift-ext.woff2', '/icon.svg']);
 
 class Fehler extends Error {
@@ -35,7 +39,14 @@ export interface AppOptionen {
   betrieb?: (s: Speicher, aus: Ausgang) => Betrieb;
 }
 
-export function agentAnsicht(s: Speicher, a: Agent) {
+/** pc: Arbeitet er gerade als Subagent in Claude? claude: Unter welchem Namen kennt Claude ihn? */
+export function agentAnsicht(s: Speicher, a: Agent, pc?: Einsatz, claude = '') {
+  // Ein echter Lauf im Büro geht vor. Was in Claude fertig wurde, verdeckt nichts, das noch jemand ansehen muss.
+  if (pc && (pc.aktiv ? a.status !== 'arbeitet' : a.status === 'wartet')) return {
+    id: a.id, leitung: !!a.leitung, vorname: a.vorname, nachname: a.nachname, herkunft: a.herkunft, rolle: a.rolle, aussehen: a.aussehen, claude, pc: true,
+    status: pc.aktiv ? 'arbeitet' : 'fertig', hinweis: schild(pc), auftrag: null, schritte: [], schrittNr: 0, datei: pc.datei, diff: [],
+    warteschlange: s.offene(a.id).map(o => ({ id: o.gruppe ?? o.id, titel: o.titel, von: o.von, warum: o.warum })),
+  };
   // Während eines Gesprächs tritt der letzte Auftrag in den Hintergrund.
   const spricht = !a.leitung && a.status === 'arbeitet' && !!a.hinweis;
   const auftrag = spricht ? null : s.auftrag(a.auftrag_id);
@@ -43,7 +54,7 @@ export function agentAnsicht(s: Speicher, a: Agent) {
   const haupt = auftrag && (s.auftrag(auftrag.gruppe) ?? auftrag);
   return {
     id: a.id, leitung: !!a.leitung, vorname: a.vorname, nachname: a.nachname, herkunft: a.herkunft, rolle: a.rolle,
-    aussehen: a.aussehen, status: a.status, hinweis: a.hinweis,
+    aussehen: a.aussehen, status: a.status, hinweis: a.hinweis, claude, pc: false,
     auftrag: auftrag && { id: haupt!.id, titel: auftrag.titel, von: auftrag.von, freigabe: haupt!.freigabe, kosten: auftrag.kosten, laeuft: auftrag.status === 'laeuft' },
     schritte: spricht ? [] : a.schritte, schrittNr: a.schritt_nr, datei: a.datei,
     diff: spricht ? [] : a.schritt_nr >= 2 || a.status === 'fertig' ? a.diff : [],
@@ -53,15 +64,16 @@ export function agentAnsicht(s: Speicher, a: Agent) {
 
 /** Ein Auftrag der Chefs mit allem, was das Team daraus gemacht hat. */
 export function auftragAnsicht(s: Speicher, g: Auftrag, ruht = false) {
+  const inhaber = s.konten().find(k => k.rolle === 'inhaber')?.name;
   const kinder = s.kinder(g.id), letzter = kinder.at(-1), aktiv = g.status === 'offen' || g.status === 'laeuft';
   const frei = aktiv && !kinder.some(begonnen), eigen = kinder.find(k => k.art === 'selbst');
   const stand = !aktiv ? { offen: 'Wartet auf Freigabe', uebernommen: 'Übernommen', verworfen: 'Nicht übernommen', '': g.status === 'fertig' ? 'Erledigt' : 'Nicht abgeschlossen' }[g.freigabe]
-    : eigen ? `Bei ${s.konten().find(k => k.rolle === 'inhaber')?.name} in Arbeit` : ruht && frei ? (g.von === s.konten().find(k => k.rolle === 'inhaber')?.name ? 'Bereit zum Start' : 'Wartet auf Bestätigung') : !letzter ? 'Wartet auf ein Team' : letzter.art === 'pruefung' ? (letzter.status === 'laeuft' ? 'Wird geprüft' : 'Wartet auf die Prüfung')
+    : eigen ? `Bei ${inhaber} in Arbeit` : frei && !g.bestaetigt && g.von !== inhaber ? 'Wartet auf Bestätigung' : ruht && frei ? 'Bereit zum Start' : !letzter ? 'Wartet auf ein Team' : letzter.art === 'pruefung' ? (letzter.status === 'laeuft' ? 'Wird geprüft' : 'Wartet auf die Prüfung')
       : letzter.art === 'plan' ? (letzter.status === 'laeuft' ? 'Wird geplant' : 'Wartet auf den Teamleiter') : kinder.some(k => k.art === 'arbeit' && k.status === 'laeuft') ? 'In Arbeit' : 'Wartet';
   return {
     id: g.id, titel: g.titel, von: g.von, status: g.status, aktiv, stand, freigabe: g.freigabe, kosten: g.kosten, ergebnis: !!g.ergebnis && g.freigabe !== '',
     /** Kann der Inhaber ihn noch selbst nehmen, hat er ihn schon, und was hat er dazu geschrieben? */
-    frei, selbst: aktiv && !!eigen, bericht: eigen?.bericht ?? '',
+    frei, unbestaetigt: frei && !g.bestaetigt && g.von !== inhaber, selbst: aktiv && !!eigen, bericht: eigen?.bericht ?? '',
     aufgaben: kinder.filter(k => k.art === 'arbeit').map(k => ({ id: k.id, titel: k.titel, agent: k.agent_id, status: k.status, warum: k.status === 'offen' ? k.warum : '' })),
   };
 }
@@ -84,7 +96,7 @@ export function erstelleApp(o: AppOptionen) {
     for (const st of stroeme) if (st.konto !== ohne) st.res.write(text);
   };
   const aus: Ausgang = {
-    agent: id => { const a = s.agent(id); if (a) senden('agent', agentAnsicht(s, a)); },
+    agent: id => { const a = s.agent(id); if (a) senden('agent', ansicht(a)); },
     nachricht: n => senden('nachricht', n),
     verlauf: v => senden('verlauf', v),
     kosten: () => senden('kosten', kosten()),
@@ -95,17 +107,25 @@ export function erstelleApp(o: AppOptionen) {
   const auftraege = () => (sim.test ? [] : s.uebersicht().map(g => auftragAnsicht(s, g, !!sim.hinweis())));
   const sim: Betrieb = o.betrieb ? o.betrieb(s, aus) : new Simulation(s, aus);
   const sitzungen = new Sitzungen(l => senden('sitzungen', l));
+  const pcTeam = new PcTeam(id => aus.agent(id));
+  if (sim instanceof Echtbetrieb) sim.einsatzVon = id => { const e = pcTeam.einsatz(id); return e?.aktiv ? `Ich arbeite gerade in Claude mit: ${schild(e)}.` : ''; };
+  // Namen für Claude gibt es erst, wenn ein PC verbunden ist.
+  const namen = () => (s.wert('pc_token', '') ? kennungen(s.agents()) : new Map<number, string>());
+  const ansicht = (a: Agent, n = namen()) => agentAnsicht(s, a, pcTeam.einsatz(a.id), n.get(a.id) ?? '');
+  /** Was der PC wissen muss, um das Team als Subagents in Claude anzulegen. */
+  const teamliste = () => { const n = namen(); return s.agents().map(a => ({ id: a.id, claude: n.get(a.id), name: `${a.vorname} ${a.nachname}`, rolle: a.rolle, leitung: !!a.leitung })); };
+  const todos = new Todos(s), dinge = new Dinge();
   const online = (id: number) => [...stroeme].some(x => x.konto === id);
   const kosten = () => ({ verbraucht: Number(s.wert('kosten', '0')), limit: Number(s.wert('limit', '20')) });
   const chefs = () => s.konten().map(k => ({ id: k.id, name: k.name, rolle: k.rolle, aussehen: k.aussehen, online: online(k.id) }));
 
   /** Wer gerade durch das 3D-Büro läuft. Nur im Arbeitsspeicher, nichts davon wird aufgezeichnet. */
-  const raum = new Map<number, { x: number; z: number; r: number; h: number; k: boolean }>();
+  const raum = new Map<number, { x: number; z: number; r: number; h: number; k: number; y: number; s: number }>();
   const raumWeg = (id: number) => { if (raum.delete(id)) senden('raum', { id, weg: true }); };
 
   // Ohne Zuschauer pausiert der Testbetrieb, damit sich nichts sinnlos ansammelt.
   const uhr = setInterval(() => { if (stroeme.size) sim.takt(Date.now()); }, o.takt ?? 1000);
-  const puls = setInterval(() => { sitzungen.aufraeumen(); for (const st of stroeme) st.res.write(': puls\n\n'); }, 25_000);
+  const puls = setInterval(() => { sitzungen.aufraeumen(); pcTeam.aufraeumen(); for (const st of stroeme) st.res.write(': puls\n\n'); }, 25_000);
   uhr.unref(); puls.unref();
 
   const token = (req: http.IncomingMessage) => /(?:^|;\s*)buero=([\w-]{20,100})/.exec(req.headers.cookie ?? '')?.[1] ?? '';
@@ -190,9 +210,19 @@ export function erstelleApp(o: AppOptionen) {
       if (grund) throw new Fehler(409, grund);
       return json(res, 200, { ok: true });
     }
-    if (!sitzungen.melde(d)) throw new Fehler(400, 'Ungültige Meldung.');
+    if (d.team === true) return json(res, 200, { ok: true, team: teamliste() });
+    // Hört ein Subagent auf, sagt das nichts über die Sitzung selbst.
+    const helfer = d.helfer !== undefined;
+    if (!(helfer && d.phase === 'ende') && !sitzungen.melde(d)) throw new Fehler(400, 'Ungültige Meldung.');
+    if (d.tut === 'ende') pcTeam.sitzungEnde(String(d.sitzung));
+    if (helfer) {
+      const a = Number.isSafeInteger(d.agent) ? s.agent(d.agent) : null, an = s.auftrag(sitzungen.auftrag(d.sitzung));
+      const v = a ? pcTeam.melde(d, a.id, an?.status === 'laeuft' ? an.id : null) : null;
+      if (v === false) throw new Fehler(400, 'Ungültige Meldung.');
+      if (v) aus.verlauf(s.verlaufNeu(a!.id, v.art, v.text));
+    }
     if (nr) sim.selbst(nr, ich, 'nimm'); // Wer mit dem Auftrag anfängt, hat ihn auch genommen.
-    return json(res, 200, { ok: true });
+    return json(res, 200, { ok: true, ...(d.tut === 'denkt' && { team: teamliste() }) });
   }
 
   async function anmelden(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -231,11 +261,11 @@ export function erstelleApp(o: AppOptionen) {
     if (weg === 'GET /api/zustand') {
       return json(res, 200, {
         ich: { id: k.id, name: k.name, rolle: k.rolle, login: k.login }, chefs: chefs(),
-        agents: s.agents().map(a => agentAnsicht(s, a)), nachrichten: s.nachrichten(),
+        agents: s.agents().map(a => ansicht(a)), nachrichten: s.nachrichten(),
         notaus: s.wert('notaus', '0') === '1', kosten: kosten(),
         optionen: OPTIONEN, rollen: ROLLEN, herkuenfte: HERKUENFTE.map(h => ({ id: h.id, label: h.label })),
         testbetrieb: sim.test, hinweis: sim.hinweis(), auftraege: auftraege(), sitzungen: sitzungen.liste(),
-        raum: [...raum].map(([id, o]) => ({ id, ...o })),
+        raum: [...raum].map(([id, o]) => ({ id, ...o })), dinge: dinge.stand(), todos: todos.liste(),
       });
     }
     if (weg === 'GET /api/kosten') return json(res, 200, s.kostenBericht());
@@ -257,7 +287,7 @@ export function erstelleApp(o: AppOptionen) {
     if (eigen && req.method === 'POST') {
       const d = await koerper(req);
       nurInhaber(k);
-      if (!['nimm', 'zurueck', 'fertig'].includes(d.aktion)) throw new Fehler(400, 'Unbekannte Aktion.');
+      if (!['bestaetige', 'nimm', 'zurueck', 'fertig'].includes(d.aktion)) throw new Fehler(400, 'Unbekannte Aktion.');
       const grund = sim.selbst(Number(eigen[1]), k, d.aktion, d.aktion === 'fertig' ? text(d.bericht, 'Der Bericht', 2000) : '');
       if (grund) throw new Fehler(409, grund);
       return json(res, 200, { ok: true });
@@ -300,11 +330,36 @@ export function erstelleApp(o: AppOptionen) {
       if (d.weg === true) raumWeg(k.id);
       else {
         const zahl = (w: unknown, max: number) => { if (typeof w !== 'number' || !Number.isFinite(w) || Math.abs(w) > max) throw new Fehler(400, 'Ungültige Position.'); return Math.round(w * 100) / 100; };
-        const stand = { x: zahl(d.x, 200), z: zahl(d.z, 200), r: zahl(d.r, 1000), h: [0, 1, 2, 3].includes(d.h) ? d.h : 0, k: d.k === true };
+        const ganz = (w: unknown, max: number) => (Number.isInteger(w) && (w as number) >= 0 && (w as number) <= max ? w as number : 0);
+        const stand = { x: zahl(d.x, 200), z: zahl(d.z, 200), r: zahl(d.r, 1000), h: ganz(d.h, HALTUNGEN), k: ganz(d.k, 2), y: d.y === undefined ? 0 : Math.max(0, Math.min(3, zahl(d.y, 200))), s: ganz(d.s, 2) };
         if (!online(k.id)) throw new Fehler(409, 'Keine Verbindung zum Büro.'); // sonst bliebe die Figur nach dem Gehen stehen
         raum.set(k.id, stand); senden('raum', { id: k.id, ...stand, t: Date.now() }, k.id);
       }
       res.writeHead(204).end(); return;
+    }
+    // ---- Gemeinsames im Raum
+    if (weg === 'GET /api/berichte') return json(res, 200, berichte(s));
+    if (weg === 'POST /api/dinge') { dinge.schalte(await koerper(req)); senden('dinge', dinge.stand()); return json(res, 200, { ok: true }); }
+    if (weg === 'POST /api/fernseher') {
+      const grund = dinge.fernseher(await koerper(req), k.name); if (grund) throw new Fehler(400, grund);
+      senden('dinge', dinge.stand()); return json(res, 200, { ok: true });
+    }
+    const td = /^\/api\/todo(?:\/(\d+))?$/.exec(pfad);
+    if (td) {
+      const spalte = (w: unknown) => { if (!SPALTEN.includes(w as any)) throw new Fehler(400, 'Diese Spalte gibt es nicht.'); return w as typeof SPALTEN[number]; };
+      const fertig = (code = 200) => { senden('todos', todos.liste()); return json(res, code, { ok: true }); };
+      if (!td[1]) {
+        if (req.method !== 'POST') throw new Fehler(405, 'Nicht erlaubt.');
+        const d = await koerper(req); if (todos.liste().length >= 300) throw new Fehler(409, 'Die Liste ist voll. Lösche zuerst Erledigtes.');
+        todos.neu(text(d.titel, 'Der Text', 200), k.name, d.spalte === undefined ? 'geplant' : spalte(d.spalte)); return fertig(201);
+      }
+      const t = todos.eins(Number(td[1])); if (!t) throw new Fehler(404, 'Diese Karte gibt es nicht mehr.');
+      if (req.method === 'DELETE') { todos.weg(t.id); return fertig(); }
+      if (req.method !== 'PATCH') throw new Fehler(405, 'Nicht erlaubt.');
+      const d = await koerper(req), notiz = typeof d.notiz === 'string' ? d.notiz.trim() : undefined;
+      if (notiz !== undefined && notiz.length > 2000) throw new Fehler(400, 'Die Notiz ist zu lang (höchstens 2000 Zeichen).');
+      todos.aendern(t, { ...(d.titel !== undefined && { titel: text(d.titel, 'Der Text', 200) }), ...(notiz !== undefined && { notiz }), ...(d.spalte !== undefined && { spalte: spalte(d.spalte) }), ...(d.vor !== undefined && { vor: Number.isInteger(d.vor) ? d.vor : null }) });
+      return fertig();
     }
     if (weg === 'PATCH /api/ich') {
       s.kontoAussehen(k.id, aussehen((await koerper(req)).aussehen));
@@ -356,7 +411,7 @@ export function erstelleApp(o: AppOptionen) {
         ...(d.nachname !== undefined && { nachname: text(d.nachname, 'Der Nachname', 30) }),
         ...(d.rolle !== undefined && !a.leitung && { rolle: text(d.rolle, 'Die Rolle', 30) }),
       });
-      senden('agent', agentAnsicht(s, s.agent(a.id)!));
+      senden('agent', ansicht(s.agent(a.id)!));
       return json(res, 200, { ok: true });
     }
     if (m && !m[2] && req.method === 'DELETE') {
@@ -365,7 +420,7 @@ export function erstelleApp(o: AppOptionen) {
       if (a.leitung) throw new Fehler(409, 'Der Teamleiter kann nicht entfernt werden.');
       const laufend = s.laufende().filter(x => x.agent_id === a.id).map(x => x.id);
       s.agentEntfernen(a.id);
-      sim.vergessen(a.id, laufend);
+      sim.vergessen(a.id, laufend); pcTeam.vergessen(a.id);
       senden('agent_weg', { id: a.id });
       return json(res, 200, { ok: true });
     }
@@ -393,7 +448,7 @@ export function erstelleApp(o: AppOptionen) {
 
   const server = http.createServer(async (req, res) => {
     res.setHeader('content-security-policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src https://www.youtube.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
     res.setHeader('x-robots-tag', 'noindex, nofollow');

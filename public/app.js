@@ -2,6 +2,7 @@ import { setzeOptionen, kopfbild, ganzesBild, bilddatei } from './figur.js';
 import { VORLAGEN, agentRaum, chefRaum, leitungRaum } from './raum.js';
 import { Gesicht, Punkte, welle, wellenhoehe, ausZeichnung } from './punkte.js';
 import { spielordner } from './uebergabe.js';
+import { Extras } from './extras.js';
 
 const $ = id => document.getElementById(id);
 const STATUS = { arbeitet: 'Arbeitet', wartet: 'Wartet', fertig: 'Fertig', fehler: 'Fehler' };
@@ -45,7 +46,7 @@ async function anfrage(weg, methode = 'GET', daten) {
 const versuche = async tun => { try { return await tun(); } catch (e) { melde(e.message); } };
 
 // ---------------------------------------------------------------- Das Büro in 3D
-let szene = null, blick = null;
+let szene = null, blick = null, extras = null;
 const in3d = () => document.body.dataset.bild === '3d';
 /** Sagt der 3D-Ansicht, was gerade los ist. Mehrere Änderungen kurz nacheinander werden zusammengefasst. */
 let bestellt = false;
@@ -87,7 +88,7 @@ function ansprechen(key) {
     const a = agents.get(Number(key.slice(1))); if (!a) return;
     // Erst begrüßen, beim zweiten Mal gleich schreiben.
     if (blick === key) { document.body.dataset.ansicht = 'seite'; ansichtKnoepfe(); zeigeReiter('chat'); $('an').value = a.id; $('text').focus(); return; }
-    szene.sage(key, begruessung(a));
+    szene.sage(key, begruessung(a)); extras.sprache.sprich(a.id, begruessung(a));
     return waehle(a.id);
   }
   const c = z.chefs.find(x => key === `c${x.id}`); if (!c) return;
@@ -97,6 +98,7 @@ function ansprechen(key) {
 }
 function begruessung(a) {
   if (z.notaus) return 'Der Not-Aus ist an, ich warte.';
+  if (a.pc) return a.status === 'arbeitet' ? 'Ich arbeite gerade in Claude mit.' : 'Meine Aufgabe in Claude ist fertig.';
   if (a.status === 'arbeitet') return a.auftrag ? `Ich bin gerade an „${a.auftrag.titel}“.` : 'Ich bin gerade mitten in der Arbeit.';
   if (a.status === 'fehler') return 'Hier klemmt etwas. Schaust du mal?';
   if (a.status === 'fertig') return 'Fertig! Schau es dir gern an.';
@@ -115,7 +117,7 @@ async function meldeOrt(o) {
   ortUnterwegs = false;
 }
 /** Was sich vor Ort tun lässt, als Knopf. */
-function zeigeTun(t) { $('w-tun').hidden = !t; if (t) $('w-tun').lastChild.textContent = t.text; }
+function zeigeTun(t) { for (const [id, x] of [['w-tun', t], ['w-tun2', t?.zweit]]) { $(id).hidden = !x; if (x) $(id).lastChild.textContent = x.text; } }
 const gemalt = () => new Promise(f => requestAnimationFrame(() => setTimeout(f)));
 let feld = null;
 async function ansicht(art) {
@@ -125,7 +127,7 @@ async function ansicht(art) {
       const [{ Buero3D }] = await Promise.all([import('./buero3d.js'), document.fonts.load('700 20px Overpass').catch(() => {})]);
       await gemalt(); // Chat und Ladezeichen stehen schon da, bevor die Grafikkarte die Seite aufhält.
       if (!in3d()) return;
-      if (!szene) { szene = new Buero3D($('raum3d'), { ich: `c${z.ich.id}`, ansprechen, melde: meldeOrt, tun: zeigeTun, ruhig }); zeige3d(); await null; szene.raumStand(z.raum); await szene.bereite(); }
+      if (!szene) { szene = new Buero3D($('raum3d'), { ich: `c${z.ich.id}`, ansprechen, melde: meldeOrt, tun: zeigeTun, aktion: (n, w) => extras.aktion(n, w), ton: extras.ton, ruhig }); void extras.verbinde(szene); zeige3d(); await null; szene.raumStand(z.raum); await szene.bereite(); }
       if (!in3d()) return;
     } catch (e) { console.warn('3D ist hier nicht möglich:', e); document.body.dataset.bild = art = '2d'; $('kipp').disabled = true; $('kipp').title = '3D ist in diesem Browser nicht möglich'; }
   }
@@ -141,8 +143,7 @@ const merkeAnsicht = art => { try { localStorage.setItem('buero-ansicht', art); 
 $('kipp').addEventListener('click', () => { document.body.dataset.ansicht = 'buero'; ansichtKnoepfe(); merkeAnsicht(in3d() ? '2d' : '3d'); });
 const imRaum = (id, tun) => $(id).addEventListener('click', () => { tun(); $('raum3d').querySelector('canvas').focus({ preventScroll: true }); });
 imRaum('w-tun', () => szene.nutze());
-imRaum('w-winken', () => szene.geste(2));
-imRaum('w-tanzen', () => szene.geste(3));
+imRaum('w-tun2', () => szene.nutze(true));
 imRaum('w-ganz', () => szene.uebersicht());
 // Escape beim Schreiben führt zurück in den Raum
 $('text').addEventListener('keydown', e => { if (e.key === 'Escape' && in3d()) $('raum3d').querySelector('canvas').focus({ preventScroll: true }); });
@@ -321,10 +322,14 @@ const dollar = n => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, max
 const diffBild = zeilen => el('pre', { class: 'diff' }, zeilen.map(([art, t]) => el('span', { class: { '+': 'plus', '-': 'minus', '@': 'dateikopf' }[art] ?? '' }, art === '@' ? `${t}\n` : `${art} ${t}\n`)));
 /** Ohne API-Key bestätigt der Inhaber jeden Auftrag. Dann öffnet sich Claude auf seinem PC mit dem fertigen Text, absenden muss er ihn selbst. */
 const kopiere = async (text, meldung) => { try { await navigator.clipboard.writeText(text); melde(meldung); } catch { oeffne(el('div', {}, el('h2', {}, 'Bitte kopieren'), el('textarea', { rows: 9, readonly: true, class: 'breit' }, text), el('div', { class: 'aktionen' }, schliessen()))); } };
-const auftragstext = g => `Büro-Auftrag #${g.id} von ${g.von}:\n\n${g.titel}\n\nBitte setz das im Spiel um, probiere es aus und fass am Ende kurz zusammen, was sich geändert hat.`;
-const mitnehmen = g => kopiere(auftragstext(g), 'Kopiert. Füge den Text jetzt in eine Claude-Sitzung im Spielordner ein.');
-const claudeLink = g => `claude://code/new?q=${encodeURIComponent(auftragstext(g))}${spielordner() ? `&folder=${encodeURIComponent(spielordner())}` : ''}`;
-const oeffneClaude = g => { location.href = claudeLink(g); melde(spielordner() ? 'Claude öffnet sich. Ordner bestätigen und den Text absenden.' : 'Claude öffnet sich. Spielordner wählen und den Text absenden.'); };
+const auftragstext = (...l) => l.length === 1 ? `Büro-Auftrag #${l[0].id} von ${l[0].von}:\n\n${l[0].titel}\n\nBitte setz das im Spiel um, probiere es aus und fass am Ende kurz zusammen, was sich geändert hat.`
+  : `${l.map(g => `Büro-Auftrag #${g.id} von ${g.von}:\n\n${g.titel}`).join('\n\n---\n\n')}\n\n---\n\nBitte setz diese ${l.length} Aufträge nacheinander im Spiel um, probiere jeden aus und fass am Ende zu jedem kurz zusammen, was sich geändert hat.`;
+const mitnehmen = (...l) => kopiere(auftragstext(...l), 'Kopiert. Füge den Text jetzt in eine offene Claude-Sitzung im Spielordner ein.');
+const claudeLink = (...l) => `claude://code/new?q=${encodeURIComponent(auftragstext(...l))}${spielordner() ? `&folder=${encodeURIComponent(spielordner())}` : ''}`;
+const oeffneClaude = (...l) => { location.href = claudeLink(...l); melde(spielordner() ? 'Claude öffnet sich. Ordner bestätigen und den Text absenden.' : 'Claude öffnet sich. Spielordner wählen und den Text absenden.'); };
+/** Ein Chat für alles, was bereitliegt. Oder der Text wandert in einen Chat, der schon offen ist. */
+const starteInClaude = (l, kopie = false) => versuche(async () => { for (const g of l) await selbst(g, 'nimm'); if (kopie) mitnehmen(...l); else oeffneClaude(...l); });
+const bereitListe = () => { const l = z.auftraege.filter(g => g.frei && !g.unbestaetigt).reverse(); return z.ich.rolle === 'inhaber' && z.hinweis && l.length > 0 && el('div', { class: 'bereit' }, el('p', {}, l.length === 1 ? 'Ein Auftrag liegt bereit.' : `${l.length} Aufträge liegen bereit.`), el('div', { class: 'aktionen' }, el('button', { class: 'knopf haupt', type: 'button', onclick: () => starteInClaude(l) }, l.length === 1 ? 'In Claude starten' : 'Alle in einem Chat starten'), el('button', { class: 'knopf', type: 'button', onclick: () => starteInClaude(l, true) }, 'Für offenen Chat kopieren'))); };
 const selbst = (g, aktion, bericht) => anfrage(`/api/auftraege/${g.id}/selbst`, 'POST', { aktion, bericht });
 const berichtDialog = g => {
   const text = el('textarea', { rows: 5, maxlength: 2000, required: true, class: 'breit', placeholder: 'Zum Beispiel: Die Hupe ist lauter und klingt tiefer.' });
@@ -349,11 +354,12 @@ function auftragsBild(g) {
         el('span', {}, x.titel, el('small', {}, [wer ? voll(wer) : 'Nicht zugeteilt', { offen: x.warum.replace(/^Wartet/, 'wartet') || 'als Nächstes', laeuft: 'arbeitet daran', fertig: 'fertig', fehler: 'nicht fertig geworden' }[x.status]].join(', '))));
     })),
     el('div', { class: 'aktionen' },
-      meins && g.frei && el('button', { class: z.hinweis ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => versuche(async () => { await selbst(g, 'nimm'); oeffneClaude(g); }) }, !z.hinweis ? 'Selbst bearbeiten' : g.von === z.ich.name ? 'Mit Claude starten' : 'Bestätigen'),
+      meins && g.unbestaetigt && el('button', { class: 'knopf haupt', type: 'button', onclick: () => versuche(async () => { await selbst(g, 'bestaetige'); melde(z.hinweis ? `Auftrag #${g.id} ist bestätigt. Du kannst ihn jetzt oder später mit anderen zusammen starten.` : `Auftrag #${g.id} ist bestätigt, das Team fängt an.`); }) }, 'Bestätigen'),
+      meins && g.frei && !g.unbestaetigt && (!z.hinweis || z.auftraege.filter(x => x.frei && !x.unbestaetigt).length > 1) && el('button', { class: 'knopf', type: 'button', onclick: () => starteInClaude([g]) }, z.hinweis ? 'Nur diesen starten' : 'Selbst bearbeiten'),
       meins && g.selbst && [el('button', { class: 'knopf', type: 'button', onclick: () => oeffneClaude(g) }, 'Claude noch einmal öffnen'), el('button', { class: 'knopf', type: 'button', onclick: () => berichtDialog(g) }, 'Erledigt melden'),
         el('button', { class: 'knopf leise', type: 'button', onclick: () => mitnehmen(g) }, 'Text kopieren'), el('button', { class: 'knopf leise', type: 'button', onclick: () => versuche(() => selbst(g, 'zurueck')) }, 'Zurücklegen')],
       g.ergebnis && el('button', { class: g.freigabe === 'offen' ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => ergebnisDialog(g.id) }, 'Ergebnis ansehen'),
-      g.aktiv && el('button', { class: 'knopf leise', type: 'button', onclick: () => frage(`Auftrag #${g.id} abbrechen?`, 'Alle Aufgaben dazu werden beendet. Vom bisherigen Ergebnis wird nichts übernommen.', 'Auftrag abbrechen', () => anfrage(`/api/auftraege/${g.id}/abbruch`, 'POST', {})) }, meins && z.hinweis && g.frei && g.von !== z.ich.name ? 'Ablehnen' : 'Abbrechen')));
+      g.aktiv && el('button', { class: 'knopf leise', type: 'button', onclick: () => frage(`Auftrag #${g.id} abbrechen?`, 'Alle Aufgaben dazu werden beendet. Vom bisherigen Ergebnis wird nichts übernommen.', 'Auftrag abbrechen', () => anfrage(`/api/auftraege/${g.id}/abbruch`, 'POST', {})) }, meins && g.unbestaetigt ? 'Ablehnen' : 'Abbrechen')));
 }
 const FREIGABE = { offen: 'Wartet auf Freigabe', uebernommen: 'Übernommen', verworfen: 'Nicht übernommen' };
 
@@ -378,7 +384,7 @@ function zeigeEinsicht() {
   const a = auswahl(), ziel = $('einsicht'), oben = ziel.scrollTop;
   if (a.leitung) {
     const offene = z.auftraege.filter(g => g.aktiv || g.freigabe === 'offen'), alte = z.auftraege.filter(g => !offene.includes(g));
-    ziel.replaceChildren(...[offene.length > 0 && el('section', {}, el('h3', {}, 'Aufträge'), el('ul', { class: 'auftraege' }, offene.map(auftragsBild))),
+    ziel.replaceChildren(...[offene.length > 0 && el('section', {}, el('h3', {}, 'Aufträge'), bereitListe(), el('ul', { class: 'auftraege' }, offene.map(auftragsBild))),
     z.sitzungen.length > 0 && el('section', {}, el('h3', {}, `Claude-Sitzungen von ${z.chefs.find(c => c.rolle === 'inhaber').name}`), el('ul', { class: 'sitzungen' }, sitzungsgruppen().map(x =>
       el('li', { 'data-aktiv': String(x.aktiv) }, el('span', { class: 'punkt', 'aria-hidden': 'true' }), el('span', {}, el('b', {}, x.projekt), x.auftrag && ` für Auftrag #${x.auftrag}`, el('small', {}, x.tut), x.datei && el('code', {}, x.datei), x.mehr > 0 && el('small', {}, mehrText(x))))))),
     alte.length > 0 && el('section', {}, el('h3', {}, 'Abgeschlossene Aufträge'), el('ul', { class: 'auftraege' }, alte.map(auftragsBild))),
@@ -398,12 +404,13 @@ function zeigeEinsicht() {
       }))),
       a.datei && el('section', {}, el('h3', {}, 'Bearbeitete Datei'), el('code', { class: 'datei' }, a.datei)),
       a.diff.length > 0 && el('section', {}, el('h3', {}, z.testbetrieb ? 'Änderungen (Beispiel)' : 'Änderungen'), diffBild(a.diff)),
+      a.claude && z.ich.rolle === 'inhaber' && el('section', {}, el('h3', {}, 'In Claude'), el('p', {}, `${a.vorname} ist dort als Subagent angelegt. In einer Sitzung direkt ansprechen mit:`), el('code', { class: 'datei' }, `@agent-${a.claude}`)),
       a.warteschlange.length > 0 && el('section', {}, el('h3', {}, 'Als Nächstes'), el('ul', { class: 'liste' }, a.warteschlange.map(w => el('li', {}, `#${w.id} ${w.titel}`, el('small', {}, ` ${w.warum || `von ${w.von}`}`))))),
       el('section', {}, el('h3', {}, 'Verlauf'), verlauf.length ? el('ul', { class: 'verlauf' }, verlauf.map(v => el('li', { class: v.art }, el('time', {}, uhrzeit(v.zeit)), v.text))) : el('p', { class: 'leer' }, 'Noch keine Einträge')),
       el('div', { class: 'aktionen' },
         el('button', { class: 'knopf haupt', type: 'button', onclick: () => { $('an').value = a.id; zeigeReiter('chat'); $('text').focus(); } }, 'Schreiben'),
         el('button', { class: 'knopf', type: 'button', onclick: () => aussehenDialog({ agent: a }) }, 'Bearbeiten'),
-        !z.testbetrieb && a.status === 'arbeitet' && el('button', { class: 'knopf', type: 'button', onclick: () => a.auftrag
+        !z.testbetrieb && !a.pc && a.status === 'arbeitet' && el('button', { class: 'knopf', type: 'button', onclick: () => a.auftrag
           ? frage(`Auftrag #${a.auftrag.id} abbrechen?`, 'Alle Aufgaben dazu werden beendet. Vom bisherigen Ergebnis wird nichts übernommen.', 'Auftrag abbrechen', () => anfrage(`/api/agents/${a.id}/abbruch`, 'POST', {}))
           : versuche(() => anfrage(`/api/agents/${a.id}/abbruch`, 'POST', {})) }, 'Abbrechen'),
         z.ich.rolle === 'inhaber' && el('button', { class: 'knopf gefahr', type: 'button', onclick: () => entfernenDialog(a) }, 'Entfernen')),
@@ -588,9 +595,9 @@ $('konto').addEventListener('click', kontoDialog);
 // ---------------------------------------------------------------- Leiste
 /** Im Tab-Titel steht, wie viele Aufträge auf den Inhaber warten. */
 function zeigeTitel() {
-  const n = z.ich.rolle === 'inhaber' ? z.auftraege.filter(g => g.freigabe === 'offen' || (z.hinweis && g.frei)).length : 0;
+  const n = z.ich.rolle === 'inhaber' ? z.auftraege.filter(g => g.freigabe === 'offen' || g.unbestaetigt || (z.hinweis && g.frei)).length : 0;
   document.title = n ? `(${n}) Unser Büro` : 'Unser Büro';
-  const b = z.ich.rolle === 'inhaber' && z.hinweis ? z.auftraege.filter(g => g.frei && g.von !== z.ich.name).length : 0;
+  const b = z.ich.rolle === 'inhaber' ? z.auftraege.filter(g => g.unbestaetigt).length : 0;
   $('hinweis').replaceChildren(...(b ? [`${b === 1 ? 'Ein Auftrag wartet' : `${b} Aufträge warten`} auf deine Bestätigung.`, el('button', { class: 'knopf haupt', type: 'button', onclick: () => { if (gewaehlt != null) waehle(null); document.body.querySelector('.unten [data-ziel=seite]')?.click(); zeigeReiter('einsicht'); } }, 'Ansehen')] : [z.hinweis]));
 }
 const kosten = {};
@@ -633,6 +640,8 @@ async function lade() {
   zeigeChefs();
   z.agents.forEach(zeigeAgent);
   zeigeTafel(); zeigeEmpfaenger(); zeigeKosten(); zeigeBetrieb(); zeigeNotaus();
+  extras ??= new Extras({ anfrage, versuche, melde, ich: z.ich, sende: (an, text) => anfrage('/api/nachrichten', 'POST', { an, text, auftrag: false }) });
+  extras.dinge(z.dinge); extras.todos(z.todos);
   $('nachrichten').replaceChildren();
   z.nachrichten.forEach(n => neueNachricht(n));
   zeigeReiter(reiter); zeige3d();
@@ -662,12 +671,14 @@ function verbinde() {
     zeigeEmpfaenger(); zeigeTafel(); zeige3d();
   });
   auf('verlauf', v => { if (v.agent_id === auswahl().id) { verlauf = [v, ...verlauf].slice(0, 40); if (reiter === 'einsicht') zeigeEinsicht(); } });
-  auf('nachricht', n => { neueNachricht(n, true); const k = `${n.von_typ === 'konto' ? 'c' : 'a'}${n.von_id}`, l = leitung(); if (n.an_id != null) szene?.puls(k, `a${n.an_id}`); else if (n.von_id !== l.id) szene?.puls(k, `a${l.id}`); szene?.sage(k, n.text); });
+  auf('nachricht', n => { neueNachricht(n, true); const k = `${n.von_typ === 'konto' ? 'c' : 'a'}${n.von_id}`, l = leitung(); if (n.an_id != null) szene?.puls(k, `a${n.an_id}`); else if (n.von_id !== l.id) szene?.puls(k, `a${l.id}`); szene?.sage(k, n.text); if (n.von_typ === 'agent' && n.an_id == null) extras.sprache.sprich(n.von_id, n.text); });
+  auf('dinge', d => { z.dinge = d; extras.dinge(d); });
+  auf('todos', l => { z.todos = l; extras.todos(l); });
   auf('raum', d => { z.raum = [...z.raum.filter(x => x.id !== d.id), ...(d.weg ? [] : [d])]; szene?.raum(d); });
   auf('chefs', c => { z.chefs = c; zeigeChefs(); });
   auf('betrieb', b => { z.hinweis = b.hinweis; zeigeBetrieb(); });
   auf('sitzungen', l => { z.sitzungen = l; zeige3d(); if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });
-  auf('auftraege', a => { z.auftraege = a; zeige3d(); zeigeTitel(); if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });
+  auf('auftraege', a => { z.auftraege = a; extras.buecher(); zeige3d(); zeigeTitel(); if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });
   auf('kosten', k => { z.kosten = k; zeigeKosten(); });
   auf('notaus', n => { z.notaus = n.aktiv; zeigeNotaus(n.von); zeige3d(); });
 }

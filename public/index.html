@@ -5,7 +5,7 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#08080a"><title>Unser Büro</title>
 <link rel="icon" href="/icon.svg"><link rel="preload" href="/schrift.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/stil.css">
 <link rel="modulepreload" href="/figur.js"><link rel="modulepreload" href="/raum.js"><link rel="modulepreload" href="/punkte.js"><link rel="modulepreload" href="/uebergabe.js">
-<link rel="modulepreload" href="/buero3d.js"><link rel="modulepreload" href="/etage.js"><link rel="modulepreload" href="/laufen.js"><link rel="modulepreload" href="/automat.js"><link rel="modulepreload" href="/bauteile3d.js"><link rel="modulepreload" href="/three.module.min.js"><link rel="modulepreload" href="/three.core.min.js">
+<link rel="modulepreload" href="/buero3d.js"><link rel="modulepreload" href="/etage.js"><link rel="modulepreload" href="/laufen.js"><link rel="modulepreload" href="/automat.js"><link rel="modulepreload" href="/stadt.js"><link rel="modulepreload" href="/haltung.js"><link rel="modulepreload" href="/ausflug.js"><link rel="modulepreload" href="/extras.js"><link rel="modulepreload" href="/ton.js"><link rel="modulepreload" href="/buch.js"><link rel="modulepreload" href="/todo.js"><link rel="modulepreload" href="/sprache.js"><link rel="modulepreload" href="/werkzeug.js"><link rel="modulepreload" href="/bauteile3d.js"><link rel="modulepreload" href="/three.module.min.js"><link rel="modulepreload" href="/three.core.min.js">
 </head>
 <body class="eintritt" data-ansicht="buero" data-bild="3d">
 <div id="vorlagen"></div>
@@ -24,14 +24,18 @@
 <div class="haupt">
   <div class="raum3d laedt" id="raum3d">
     <p class="lader" role="status"><i></i>Büro wird aufgebaut</p>
-    <canvas tabindex="0" aria-label="Büro in 3D. Mit W, A, S, D oder den Pfeiltasten laufen, mit E ansprechen oder benutzen."></canvas>
+    <div class="kino" id="kino"></div>
+    <canvas tabindex="0" aria-label="Büro in 3D. Mit W, A, S, D oder den Pfeiltasten laufen, mit E ansprechen oder benutzen, mit der Leertaste springen, mit F Emotes öffnen."></canvas>
     <div class="schilder"></div>
     <div class="stand3d" id="stand3d"></div>
-    <p class="anleitung" id="anleitung"><span class="maus"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> laufen, <kbd>Umschalt</kbd> rennen, ziehen zum Umsehen, <kbd>E</kbd> ansprechen</span><span class="finger">Links steuern, rechts umsehen. Tippen läuft hin.</span></p>
+    <p class="anleitung" id="anleitung"><span class="maus"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> laufen, <kbd>Umschalt</kbd> rennen, <kbd>Leertaste</kbd> springen, <kbd>E</kbd> benutzen, <kbd>F</kbd> Emotes</span><span class="finger">Links steuern, rechts umsehen. Tippen läuft hin.</span></p>
     <div class="stick" id="stick" aria-hidden="true"><i></i></div>
-    <button class="tun" id="w-tun" type="button" hidden><kbd>E</kbd><span></span></button>
+    <div class="tunreihe"><button class="tun" id="w-tun" type="button" hidden><kbd>E</kbd><span></span></button><button class="tun zweit" id="w-tun2" type="button" hidden><kbd>Q</kbd><span></span></button></div>
+    <p class="hoert" id="hoert" role="status" hidden><i></i><span></span></p>
+    <div class="kinoleiste" id="kinoleiste" hidden></div>
+    <div class="menue" id="emotes" aria-label="Emotes" hidden></div><div class="menue" id="tonmenue" aria-label="Ton" hidden></div>
     <div class="werkzeuge" role="toolbar" aria-label="Im Raum">
-      <span><button class="knopf" id="w-winken" type="button" title="Taste 1">Winken</button><button class="knopf" id="w-tanzen" type="button" title="Taste 2">Tanzen</button></span>
+      <button class="knopf finger" id="w-springen" type="button">Springen</button><button class="knopf" id="w-emotes" type="button" aria-controls="emotes" aria-expanded="false" title="Taste F">Emotes</button><button class="knopf" id="w-ton" type="button" aria-controls="tonmenue" aria-expanded="false">Ton</button>
       <button class="knopf" id="w-figur" type="button">Figur ändern</button><button class="knopf" id="w-ganz" type="button" aria-pressed="false">Übersicht</button>
     </div>
   </div>
@@ -54,6 +58,7 @@
         <textarea id="text" rows="2" maxlength="2000" placeholder="Was soll erledigt werden?" aria-label="Nachricht"></textarea>
         <div class="fuss">
           <label class="schalter"><input type="checkbox" id="alsauftrag" checked><span></span>Als Auftrag</label>
+          <button class="knopf mikro" id="mikro" type="button" aria-pressed="false" title="Sprich, statt zu tippen. Der Browser wandelt deine Worte in Text um.">Sprechen</button>
           <button class="knopf haupt" type="submit">Senden</button>
         </div>
       </form>
@@ -65,6 +70,7 @@
   <button type="button" data-ziel="buero">Büro</button><button type="button" data-ziel="seite">Chat und Einsicht</button>
 </nav>
 <dialog id="dialog"></dialog>
+<dialog id="regal" class="regal" aria-label="Berichte im Regal"></dialog><dialog id="todo" class="todo" aria-label="To-do-Liste"></dialog><dialog id="tv" class="tv" aria-label="Fernseher"></dialog>
 <div class="meldung" id="meldung" role="alert"></div>
 <script type="module" src="/app.js"></script>
 </body>

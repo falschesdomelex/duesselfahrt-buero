@@ -1,34 +1,35 @@
 // Das Büro in 3D: ein großer Raum zum Herumlaufen. Die eigene Figur läuft, die Kamera folgt, andere sind live zu sehen.
 // Die Szene bekommt nur den Zustand gesagt und meldet, wen man anspricht und wo man steht.
 import * as T from './three.module.min.js';
-import { Bauer, FARBEN, deko, figur3d, lage, leinwand, leuchte, monitor, pflanze, punktstoff, regal, stuhl, tastatur, tisch, vorrat, wandbild, wolke } from './bauteile3d.js';
-import { AGENT, CHEF, HOCH, LEITUNG, NORD, ORT_CHEF, ORT_LEITUNG, SPERRE, WEIT, baueEtage, platz, sued } from './etage.js';
+import { Bauer, FARBEN, deko, figur3d, lage, leinwand, leuchte, monitor, pflanze, punktstoff, skateboard, stuhl, tastatur, tisch, vorrat, wandbild, wolke } from './bauteile3d.js';
+import { AGENT, CHEF, FERNSEHER, HOCH, LEITUNG, NORD, ORT_CHEF, ORT_LEITUNG, SPERRE, WEIT, baueEtage, platz, sued } from './etage.js';
 import { Grundriss, Spur, winkel } from './laufen.js';
 import { Automat } from './automat.js';
+import { GEHEN, RENNEN, ROLLEN, EMOTES, SITZT, STEHT, bewegeFigur, emote } from './haltung.js';
+import { plan as ausflug, stelle } from './ausflug.js';
 
 const { GRUND, WAND, STAHL } = FARBEN, PI = Math.PI;
 const HELLIGKEIT = { arbeitet: 1, fertig: 0.95, fehler: 0.85, wartet: 0.62, aus: 0.55, da: 0.95 };
-const GEHEN = 3.3, RENNEN = 6.2, GROSS = 1.16, TRENNWAND = 1.95;
-/** Haltungen, wie sie auch über die Leitung gehen. */
-export const STEHT = 0, SITZT = 1, WINKT = 2, TANZT = 3;
+const GROSS = 1.16, TRENNWAND = 1.95, SPRUNG = 4.7, SCHWERE = 13;
 const klemme = (w, a, b) => Math.min(b, Math.max(a, w));
 const sanft = t => t * t * (3 - 2 * t);
 const TASTEN = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
 
 export class Buero3D {
   /** ich: Schlüssel der eigenen Person. Wirft einen Fehler, wenn der Browser kein 3D kann. */
-  constructor(kasten, { ich, ansprechen, melde = () => {}, tun = () => {}, ruhig = false }) {
-    Object.assign(this, { kasten, ich, ansprechen, melde, tun, ruhig }); kasten.szene = this;
+  constructor(kasten, { ich, ansprechen, melde = () => {}, tun = () => {}, aktion = () => {}, ton = null, ruhig = false }) {
+    Object.assign(this, { kasten, ich, ansprechen, melde, tun, aktion, ton, ruhig }); kasten.szene = this;
     this.bild = kasten.querySelector('canvas'); this.schilder = kasten.querySelector('.schilder');
-    this.r = new T.WebGLRenderer({ canvas: this.bild, antialias: true, powerPreference: 'high-performance' });
-    this.r.setClearColor('#08080a');
+    this.r = new T.WebGLRenderer({ canvas: this.bild, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.r.setClearColor('#08080a', 1);
     this.r.shadowMap.enabled = true; this.r.shadowMap.type = T.PCFShadowMap; this.r.shadowMap.autoUpdate = false;
-    this.szene = new T.Scene(); this.szene.fog = new T.Fog('#08080a', 24, 90);
-    this.kamera = new T.PerspectiveCamera(46, 1, 0.2, 220);
+    this.szene = new T.Scene(); this.szene.fog = new T.Fog('#08080a', 30, 110);
+    this.kamera = new T.PerspectiveCamera(46, 1, 0.2, 320);
     this.raeume = new Map(); this.laeufer = new Map(); this.blasen = new Map(); this.boegen = new Map(); this.pulse = []; this.zeit = 0; this.an = false; this.schmutzig = true;
     this.linien = new T.LineBasicMaterial({ vertexColors: true });
     this.punkte = punktstoff(2.1); this.feinpunkte = punktstoff(1.7);
-    this.licht();
+    this.licht(); this.dingestand = { licht: true, klima: false, tv: null }; this.heiter = 1;
+    this.bretter = [1, 2].map(nr => { const m = skateboard(nr), g = new T.Group(), stoff = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }); g.add(m.netz(stoff), m.linien(this.linien)); g.nr = nr; this.szene.add(g); return g; });
     this.etage = null; this.haus = new T.Group(); this.szene.add(this.haus);
     // Kamera: az und neig umkreisen den Blickpunkt, d ist der Abstand
     this.sicht = { az: 0.5, neig: 0.62, d: 26, z: new T.Vector3(0, 1.3, 2) }; this.ziel = { az: 0, neig: 0.3, d: 7.2, z: new T.Vector3(0, 1.3, 6) };
@@ -43,10 +44,10 @@ export class Buero3D {
   }
 
   licht() {
-    this.szene.add(new T.HemisphereLight('#ffffff', '#4a4a54', 1.75));
+    this.himmel = new T.HemisphereLight('#ffffff', '#4a4a54', 1.75); this.szene.add(this.himmel);
     const s = this.sonne = new T.DirectionalLight('#ffffff', 2.5);
     s.castShadow = true; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0006; s.shadow.normalBias = 0.03; s.shadow.radius = 3;
-    const kante = new T.DirectionalLight('#ffffff', 1.7);
+    const kante = this.kante = new T.DirectionalLight('#ffffff', 1.7);
     kante.position.set(9, 7, -14);
     this.szene.add(s, s.target, kante);
   }
@@ -88,20 +89,22 @@ export class Buero3D {
     leere(this.haus, [this.feinpunkte]);
     const e = this.etage = baueEtage(n, this.linien, this.feinpunkte);
     this.haus.add(...e.teile, e.draussen);
-    this.leuchtfeuer = leuchte(vorrat().schein, 2.6); this.leuchtfeuer.position.set(...e.spitze); e.draussen.add(this.leuchtfeuer);
-    this.automat = new Automat(e.spielbild); this.tafelstand = '';
+    this.leuchtfeuer = leuchte(vorrat().schein, 4.2); this.leuchtfeuer.material.fog = false; this.leuchtfeuer.position.set(...e.spitze); e.draussen.add(this.leuchtfeuer);
+    this.automat = new Automat(e.spielbild); this.tafelstand = ''; this.uhrzeit = ''; this.wege = new Map();
+    this.sitze = [...e.sitze, ...ORT_CHEF.map(([x, z], i) => ({ x: x - 0.9, z: z - 1.42, r: 0, y: 0.05, vor: [x - 0.9, z - 2.5], pc: i }))]; for (const q of this.sitze) if (q.x < -15 && Math.abs(q.z) < 4) q.kino = true;
+    this.baueKlima(e); this.zeigeFernseher(); this.zeigeRegale();
     const s = this.sonne, w = Math.max(WEIT, e.tiefe / 2) + 2;
-    s.position.set(-9, 24, e.mitte + 13); s.target.position.set(0, 0, e.mitte);
-    Object.assign(s.shadow.camera, { left: -WEIT - 2, right: WEIT + 2, top: w, bottom: -w, near: 1, far: 75 }); s.shadow.camera.updateProjectionMatrix();
-    for (const p of [e.led, e.welle]) p.uniforms.px.value = this.feinheit ?? 1;
+    s.position.set(-11, 30, e.mitte + 16); s.target.position.set(0, 0, e.mitte);
+    Object.assign(s.shadow.camera, { left: -WEIT - 2, right: WEIT + 2, top: w, bottom: -w, near: 1, far: 90 }); s.shadow.camera.updateProjectionMatrix();
+    for (const p of [e.led, e.welle, e.stadt.auto, this.luft.material]) p.uniforms.px.value = this.feinheit ?? 1;
     this.ecken = []; for (const x of [-WEIT, WEIT]) for (const [y, q] of [[HOCH, NORD], [0, e.rand[3]]]) this.ecken.push([x, y, q]);
   }
   baueGrundriss() {
     const kaesten = [...this.etage.kaesten], rein = (liste, r) => { for (const [x, q, b, t] of liste) kaesten.push([r.ziel.x + x - b / 2, r.ziel.z + q - t / 2, r.ziel.x + x + b / 2, r.ziel.z + q + t / 2]); };
-    for (const r of this.raeume.values()) if (r.p) { rein(SPERRE[r.p.art], r); if (r.p.art === 'chef') rein(SPERRE[r.p.rolle] ?? [], r); }
+    for (const r of this.raeume.values()) if (r.p) { rein(SPERRE[r.p.art], r); }
     const stand = JSON.stringify(kaesten);
     if (stand === this.grundstand) return;
-    this.grundstand = stand; this.plan = new Grundriss(this.etage.rand, kaesten);
+    this.grundstand = stand; this.plan = new Grundriss(this.etage.rand, kaesten); this.wege = new Map();
     // Wurde ein Platz genau dort eingerichtet, wo man steht: einen Schritt zur Seite
     const w = this.laeufer.get(this.ich);
     if (w && w.h !== SITZT) { [w.x, w.z] = this.plan.naechster(w.x, w.z); this.weg = []; this.vorhaben = null; }
@@ -173,36 +176,19 @@ export class Buero3D {
     const wand = wandbild(p.rolle, saat, 1.25); wand.position.set(0.72, 1.24, -t / 2 + 0.03); raum.gruppe.add(wand); raum.wand = wand;
     return { figur: [-0.72, -0.42], davor: 1.2, schirm, lampe: this.wandlampe(b, -0.72, -1.4, -t / 2, 1.8), masz: [w, t] };
   }
+  /** Der Arbeitsplatz im Eckbüro. Wände, Regal und Sofa gehören zur Etage. */
   chefRaum(b, p, raum) {
-    const [w, t] = CHEF, h = 2.55, inhaber = p.rolle === 'inhaber', eng = false, z0 = -t / 2 + 0.06, punkte = [];
-    b.kasten(w, 0.03, t, GRUND, 0, -0.03, 0, 0.6).strich(0.9, [-w / 2, 0, t / 2], [w / 2, 0, t / 2]);
-    // Fensterfront
-    b.kasten(w, 0.4, 0.12, WAND, 0, 0, z0, 0.6).kasten(w, 0.09, 0.14, '#2b2b31', 0, h, z0, 0.8);
-    const felder = eng ? 3 : 5;
-    for (let i = 0; i <= felder; i++) b.kasten(0.06, h - 0.4, 0.09, '#2b2b31', -w / 2 + 0.03 + (w - 0.06) / felder * i, 0.4, z0, 0.7);
-    const glas = new T.Mesh(new T.PlaneGeometry(w, h - 0.4), new T.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0.035, depthWrite: false })); glas.position.set(0, 0.4 + (h - 0.4) / 2, z0); raum.gruppe.add(glas);
-    for (const s of [-1, 1]) b.strich(0.6, [s * w / 2, 0, t / 2], [s * w / 2, 0.55, t / 2], [s * w / 2, h, -t / 2 + 0.7], [s * w / 2, h, -t / 2]);
-    // Teppich aus Punkten
-    for (let i = 0; i < 4; i++) { const r = (eng ? 1.55 : 2.15) - i * 0.3, n = Math.round(r * 46); for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2; punkte.push([Math.cos(a) * r * 1.25, 0.012, 0.35 + Math.sin(a) * r * 0.78, 0.55 - i * 0.09]); } }
-    raum.gruppe.add(wolke(punkte, this.feinpunkte));
-    const x = eng ? -0.55 : -0.7, tb = eng ? 3 : 3.9;
-    stuhl(b, x, -0.62, 1.2); tisch(b, eng ? 0.15 : 0.2, 0.22, tb, 1.12); tastatur(b, x + 0.06, 0.76, 0.36); deko(b, p.aussehen.deko, eng ? 0.32 : 0.36, 0.76, 0.5);
-    const schirm = monitor(b, eng ? 0.98 : 1.25, 0.76, 0.1, eng ? 1.05 : 1.3, -0.17);
-    if (!eng) {
-      if (inhaber) regal(b, -w / 2 + 1, z0 + 0.36, 11); else { b.kasten(1.6, 0.55, 0.45, '#202025', -w / 2 + 1.15, 0, z0 + 0.42, 0.55); deko(b, 'buecher', -w / 2 + 0.8, 0.55, z0 + 0.42); deko(b, 'kaktus', -w / 2 + 1.5, 0.55, z0 + 0.42); pflanze(b, -w / 2 + 0.55, 0, 1.55, 1.15, 23); }
-      // Stehlampe und Sessel
-      const lx = w / 2 - 0.65; b.kasten(0.035, 1.6, 0.035, STAHL, lx, 0, -1.15, 0.5).teil(new T.CylinderGeometry(0.2, 0.2, 0.03, 20), STAHL, lage(lx, 0.02, -1.15)).teil(new T.CylinderGeometry(0.19, 0.29, 0.36, 24, 1, true), '#f4f4f6', lage(lx, 1.72, -1.15)).teil(new T.CylinderGeometry(0.185, 0.285, 0.35, 24), '#ffffff', lage(lx, 1.72, -1.15));
-      raum.stehlicht = leuchte(vorrat().schein, 3.2); raum.stehlicht.position.set(lx, 1.7, -1.1); raum.gruppe.add(raum.stehlicht);
-      const sx = w / 2 - 1.05; b.kasten(0.95, 0.32, 0.85, '#2b2b31', sx, 0.08, 0.75, 0.55, { ry: -0.5 }).kasten(0.95, 0.5, 0.18, '#303037', sx + 0.17, 0.4, 0.42, 0.55, { ry: -0.5 });
-    }
-    pflanze(b, w / 2 - (eng ? 0.45 : 1.5), 0, z0 + 0.6, eng ? 0.9 : 1.2, inhaber ? 31 : 32);
+    const x = -0.9;
+    stuhl(b, x, -1.54, 1.2); tisch(b, 0.2, -0.68, 3.9, 1.12); tastatur(b, x + 0.06, 0.76, -0.54); deko(b, p.aussehen.deko, 0.36, 0.76, -0.4);
+    const schirm = monitor(b, 1.25, 0.76, -0.8, 1.35, -0.17), lx = 3.1 * (p.rolle === 'inhaber' ? 1 : -1);
+    raum.stehlicht = leuchte(vorrat().schein, 3.2); raum.stehlicht.position.set(lx, 1.7, -3.15); raum.gruppe.add(raum.stehlicht);
     // Schwebende Tafeln: die Claude-Sitzungen, die gerade auf dem PC dieses Chefs laufen
     raum.tafeln = [0, 1, 2].map(i => {
       const bild = leinwand(420, 230), m = new T.Mesh(new T.PlaneGeometry(1.32, 0.723), new T.MeshBasicMaterial({ map: bild, transparent: true, opacity: 0, depthWrite: false }));
-      m.position.set((eng ? 0.1 : 0.35) + (i - 1) * (eng ? 1.2 : 1.45), 2.5, 0.1 + Math.abs(i - 1) * 0.12); m.rotation.set(-0.12, (1 - i) * 0.16, 0); m.visible = false; m.bild = bild;
+      m.position.set(0.35 + (i - 1) * 1.45, 2.5, -0.8 + Math.abs(i - 1) * 0.12); m.rotation.set(-0.12, (1 - i) * 0.16, 0); m.visible = false; m.bild = bild;
       raum.gruppe.add(m); return m;
     });
-    return { figur: [x, -0.48], davor: 1.35, schirm, gross: 1.2, masz: [w, t] };
+    return { figur: [x, -1.4], davor: 0.55, schirm, gross: 1.2, masz: CHEF };
   }
   leitungRaum(b, p, raum) {
     const [w, t] = LEITUNG, tb = 3.5;
@@ -326,7 +312,7 @@ export class Buero3D {
 
   // ---------------------------------------------------------------- Laufende Figuren
   neuerLaeufer(key, ort) {
-    const p = this.person(key), w = { key, x: ort.x, z: ort.z, r: ort.r ?? PI, h: ort.h ?? STEHT, k: !!ort.k, y: 0, tempo: 0, schritt: 0, t: Math.random() * 9, gruppe: new T.Group(), stoff: new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }) };
+    const p = this.person(key), w = { key, x: ort.x, z: ort.z, r: ort.r ?? PI, h: ort.h ?? STEHT, k: +ort.k || 0, s: ort.s ?? 0, hoch: 0, vy: 0, y: 0, tempo: 0, schritt: 0, t: Math.random() * 9, gruppe: new T.Group(), stoff: new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }) };
     const schatten = new T.Mesh(new T.CircleGeometry(0.36, 24), new T.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.42, depthWrite: false })); schatten.rotation.x = -PI / 2; schatten.position.y = 0.012; w.schatten = schatten;
     w.gruppe.add(schatten);
     if (key !== this.ich) { w.treffer = new T.Mesh(new T.BoxGeometry(0.9, 2, 0.9), new T.MeshBasicMaterial({ visible: false })); w.treffer.position.y = 1; w.treffer.userData.key = key; w.gruppe.add(w.treffer); }
@@ -361,10 +347,10 @@ export class Buero3D {
     if (d.weg) return this.laeuferWeg(key);
     if (!this.person(key)) return;
     const w = this.laeufer.get(key) ?? this.neuerLaeufer(key, d);
-    (w.spur ??= new Spur()).neu(d, performance.now()); w.h = d.h; w.k = d.k; this.schmutzig = true;
+    (w.spur ??= new Spur()).neu(d, performance.now()); w.h = d.h; w.k = +d.k || 0; w.s = d.s ?? 0; w.tritt = w.tempo > 1; w.arbeitet = d.h === SITZT && this.sitze.some(q => q.pc != null && Math.hypot(q.x - d.x, q.z - d.z) < 0.3); this.schmutzig = true;
   }
   /** Alle bekannten Orte auf einmal, etwa nach dem Laden. */
-  raumStand(liste) { const da = new Set(liste.map(d => `c${d.id}`)); for (const k of [...this.laeufer.keys()]) if (k !== this.ich && !da.has(k)) this.laeuferWeg(k); liste.forEach(d => this.raum(d)); this.gemeldet = ''; }
+  raumStand(liste) { const da = new Set(liste.map(d => `c${d.id}`)); for (const k of [...this.laeufer.keys()]) if (k !== this.ich && k[0] === 'c' && !da.has(k)) this.laeuferWeg(k); liste.forEach(d => this.raum(d)); this.gemeldet = ''; }
 
   // ---------------------------------------------------------------- Selbst laufen
   get selbst() { return this.laeufer.get(this.ich); }
@@ -385,28 +371,63 @@ export class Buero3D {
   }
   ortVon(key) { const l = this.laeufer.get(key); if (l) return [l.x, l.z]; const r = this.raeume.get(key); return r && [r.ziel.x + r.sitz[0], r.ziel.z + r.sitz[1]]; }
   wende(key) { const o = this.ortVon(key), w = this.selbst; if (!o || !w || w.h === SITZT) return; w.soll = Math.atan2(o[0] - w.x, o[1] - w.z); const d = winkel(this.ziel.az + PI, w.soll); if (Math.abs(d) > 0.9) { this.ziel.az += d - Math.sign(d) * 0.45; this.schwenkt = true; } }
-  setze(sitz) { const w = this.selbst; this.weg = []; this.vorhaben = null; Object.assign(w, { x: sitz.x, z: sitz.z, r: sitz.r, soll: null, h: SITZT, sitz, tempo: 0 }); this.schmutzig = true; }
-  steheAuf() { const w = this.selbst; if (!w) return; if (w.h === SITZT) [w.x, w.z] = this.plan.naechster(...w.sitz.vor); w.h = STEHT; w.sitz = null; if (this.automat?.an) this.automat.ende(); }
-  geste(h) { const w = this.selbst; if (!w || w.h === SITZT) return; this.weg = []; this.vorhaben = null; w.h = w.h === h ? STEHT : h; w.gesteBis = h === WINKT ? 2.4 : Infinity; this.schmutzig = true; }
-  /** Was sich von hier aus tun lässt, das Naheliegendste zuerst. */
+  setze(sitz) {
+    const w = this.selbst; this.weg = []; this.vorhaben = null; Object.assign(w, { x: sitz.x, z: sitz.z, r: sitz.r, soll: null, h: SITZT, sitz, tempo: 0, vx: 0, vz: 0, arbeitet: sitz.pc != null }); this.klang('sitz', w); this.schmutzig = true;
+    if (sitz.kino) { this.ziel.az += winkel(this.ziel.az, PI / 2 + (sitz.r === -PI / 2 ? 0 : sitz.r === 0 ? -0.35 : 0.35)); this.ziel.neig = 0.14; this.ziel.d = 4.2; this.schwenkt = true; }
+    else if (sitz.pc != null) { this.ziel.az += winkel(this.ziel.az, PI + 0.5); this.ziel.neig = 0.34; this.ziel.d = 4.4; this.schwenkt = true; }
+  }
+  steheAuf() { const w = this.selbst; if (!w) return; if (w.h === SITZT) { [w.x, w.z] = this.plan.naechster(...w.sitz.vor); if (w.sitz.kino || w.sitz.pc != null) { this.ziel.neig = 0.3; this.ziel.d = 7.2; } } w.h = STEHT; w.sitz = null; w.arbeitet = false; if (this.automat?.an) this.automat.ende(); }
+  geste(h) { const w = this.selbst, e = emote(h); if (!w || !e || w.h === SITZT || this.automat.an) return; this.weg = []; this.vorhaben = null; w.h = w.h === h ? STEHT : h; w.gesteBis = e.dauer ?? Infinity; w.vx = w.vz = 0; this.schmutzig = true; }
+  springe() { const w = this.selbst; if (!w || w.hoch > 0 || this.automat.an) return; if (w.h !== STEHT) { this.steheAuf(); } w.vy = w.s ? SPRUNG * 1.08 : SPRUNG; w.hoch = 0.001; this.schmutzig = true; }
+  /** Ein Schluck aus der Tasse. Nach dem fünften ist sie leer. */
+  trinke() {
+    const w = this.selbst; if (!w || w.k !== 1) return;
+    w.k = 2; this.klang('schluck', w); this.schmutzig = true;
+    setTimeout(() => { if (w.k !== 2) return; w.schluecke = (w.schluecke ?? 5) - 1; w.k = w.schluecke > 0 ? 1 : 0; this.wachBis = performance.now() + 60_000; if (!w.k) { this.klang('tasse', w); this.aktion('hinweis', 'Ausgetrunken. Der Kaffee macht dich eine Minute lang schneller.'); } this.schmutzig = true; }, 1300);
+  }
+  /** Kaffee kochen dauert einen Augenblick, dann ist die Tasse voll. */
+  braue() {
+    const w = this.selbst, e = this.etage; if (this.braut) return;
+    [w.x, w.z] = this.plan.naechster(...e.kaffee); w.soll = PI / 2; w.h = STEHT; this.weg = []; this.braut = performance.now() + 2900; this.klang('mahlen', w);
+    setTimeout(() => { this.braut = 0; w.k = 1; w.schluecke = 5; this.klang('tasse', w); this.schmutzig = true; }, 2900);
+  }
+  /** Skateboard von der Wand nehmen oder zurückhängen. */
+  brett(nr) { const w = this.selbst; w.s = w.s === nr ? 0 : nr; w.vx = w.vz = 0; if (w.h !== STEHT) w.h = STEHT; this.klang('brett', w); this.schmutzig = true; }
+  klang(name, w, staerke = 1) { if (!this.ton) return; const h = this.selbst, d = h && w ? Math.hypot(w.x - h.x, w.z - h.z) : 0, laut = staerke * Math.max(0, 1 - d / 15) ** 1.6; if (laut > 0.02) this.ton.spiele(name, laut); }
+  /** Was sich von hier aus tun lässt, das Naheliegendste zuerst. zweit ist die zweite Möglichkeit auf Taste Q. */
   sucheTun() {
     const w = this.selbst, e = this.etage; if (!w || !e) return null;
     if (this.automat.an) return { id: 'automat', text: 'Spiel beenden', tu: () => this.automat.ende() };
-    if (w.h === SITZT) return { id: 'auf', text: 'Aufstehen', tu: () => this.steheAuf() };
+    if (this.braut) return { id: 'braut', text: 'Kaffee läuft …', tu: () => {} };
+    const trink = w.k === 1 && { id: 'trinken', text: 'Kaffee trinken', tu: () => this.trinke() }, tv = this.dingestand.tv;
+    if (w.h === SITZT) {
+      const auf = { id: 'auf', text: 'Aufstehen', tu: () => this.steheAuf() };
+      if (w.sitz?.pc != null) return { id: 'todo', text: 'To-do-Liste öffnen', tu: () => this.aktion('todo'), zweit: auf };
+      if (w.sitz?.kino) return tv ? { id: 'kino', text: 'Fernseher groß ansehen', tu: () => this.aktion('kino'), zweit: trink || { id: 'tv', text: 'Anderes Video', tu: () => this.aktion('tv') } } : { id: 'tv', text: 'YouTube-Video einschalten', tu: () => this.aktion('tv'), zweit: trink || auf };
+      return trink ? { ...trink, zweit: auf } : auf;
+    }
     let best = null, wert = 1;
     const pruefe = (x, q, weit, id, text, tu) => { const d = Math.hypot(w.x - x, w.z - q) / weit; if (d < wert) { wert = d; best = { id, text, tu }; } };
     for (const [key, r] of this.raeume) {
       if (key === this.ich) continue;
       const [x, q] = this.ortVon(key);
       if (key === 'neu') pruefe(x, q, 1.7, key, 'Agent einstellen', () => this.ansprechen(key));
-      else if (r.p.status !== 'aus' || this.laeufer.has(key)) pruefe(x, q, 2.5, key, this.auswahl === key && key[0] === 'a' ? `${r.p.name.split(' ')[0]} schreiben` : `Mit ${r.p.name.split(' ')[0]} sprechen`, () => { this.wende(key); this.ansprechen(key); });
+      else if (r.p.status !== 'aus' || this.laeufer.has(key)) pruefe(x, q, 3.1, key, this.auswahl === key && key[0] === 'a' ? `${r.p.name.split(' ')[0]} schreiben` : `Mit ${r.p.name.split(' ')[0]} sprechen`, () => { this.wende(key); this.ansprechen(key); });
     }
-    for (const [i, s] of e.sitze.entries()) if (![...this.laeufer.values()].some(l => l !== w && l.h === SITZT && Math.hypot(l.x - s.x, l.z - s.z) < 0.4)) pruefe(s.x, s.z, 1.25, `sitz${i}`, 'Hinsetzen', () => this.setze(s));
-    pruefe(...e.kaffee, 1.2, 'kaffee', w.k ? 'Tasse abstellen' : 'Kaffee holen', () => { w.k = !w.k; this.schmutzig = true; });
+    const ichbin = this.person(this.ich)?.rolle === 'inhaber' ? 0 : 1;
+    for (const [i, s] of this.sitze.entries()) if ((s.pc == null || s.pc === ichbin) && ![...this.laeufer.values()].some(l => l !== w && l.h === SITZT && Math.hypot(l.x - s.x, l.z - s.z) < 0.4)) pruefe(s.pc != null ? s.vor[0] : s.x, s.pc != null ? s.z - 0.6 : s.z, s.pc != null ? 1.6 : 1.25, `sitz${i}`, s.pc != null ? 'An den PC setzen' : 'Hinsetzen', () => this.setze(s));
+    pruefe(...e.kaffee, 1.35, 'kaffee', w.k ? 'Tasse abstellen' : 'Kaffee machen', () => { if (w.k) { w.k = 0; this.klang('tasse', w); } else this.braue(); });
     pruefe(...e.automat, 1.1, 'automat', 'Eine Runde spielen', () => { [w.x, w.z] = this.plan.naechster(...e.automat); w.soll = -PI / 2; w.h = STEHT; this.weg = []; this.automat.beginne(); });
-    return best;
+    pruefe(-22.4, 0, 1.5, 'tv', tv ? 'Fernseher bedienen' : 'YouTube-Video einschalten', () => this.aktion('tv'));
+    for (const [i, r] of e.regale.entries()) pruefe(...r.ort, 1.7, `regal${i}`, 'Berichte aus dem Regal nehmen', () => { w.soll = r.blick; this.aktion('regal'); });
+    for (const [i, q] of e.schalter.entries()) pruefe(...q.vor, 0.95, `licht${i}`, this.dingestand.licht ? 'Licht dimmen' : 'Licht anmachen', () => { this.klang('klick', w); this.aktion('licht', !this.dingestand.licht); });
+    for (const [i, q] of e.klima.entries()) pruefe(q.x + q.vx * 0.6, q.z + q.vz * 0.6, 1.1, `klima${i}`, this.dingestand.klima ? 'Klimaanlage ausschalten' : 'Klimaanlage einschalten', () => { this.klang('klick', w); this.aktion('klima', !this.dingestand.klima); });
+    for (const o of e.brettort) if (w.s === o.nr) pruefe(...o.vor, 1.6, `brett${o.nr}`, 'Skateboard zurückhängen', () => this.brett(o.nr)); else if (!w.s && ![...this.laeufer.values()].some(l => l.s === o.nr)) pruefe(...o.vor, 0.95, `brett${o.nr}`, 'Skateboard nehmen', () => this.brett(o.nr));
+    // Vor einem Agent: mit Q ins Mikrofon sprechen
+    if (best && best.id[0] === 'a' && /^a\d+$/.test(best.id)) return { ...best, zweit: { id: 'reden', text: 'Reden', tu: () => { this.wende(best.id); this.aktion('reden', Number(best.id.slice(1))); } } };
+    return best ? (trink && best.id !== 'kaffee' ? { ...best, zweit: trink } : best) : trink || null;
   }
-  nutze() { const t = this.sucheTun(); if (!t) return; this.weg = []; this.vorhaben = null; t.tu(); this.schmutzig = true; }
+  nutze(zweite = false) { let t = this.sucheTun(); if (zweite) t = t?.zweit; if (!t) return; this.weg = []; this.vorhaben = null; t.tu(); this.schmutzig = true; }
 
   /** Eingaben auswerten und die eigene Figur bewegen. dt ist die echte Zeit. */
   gehe(dt) {
@@ -414,16 +435,33 @@ export class Buero3D {
     let rechts = this.stick[0], vor = this.stick[1], von = [w.x, w.z];
     for (const t of this.gedrueckt) { rechts += TASTEN[t][0]; vor += TASTEN[t][1]; }
     const staerke = Math.min(1, Math.hypot(rechts, vor));
+    // Sprung: auf dem Brett etwas höher
+    if (w.vy || w.hoch > 0) { w.hoch += w.vy * dt; w.vy -= SCHWERE * dt; if (w.hoch <= 0) w.hoch = w.vy = 0; }
+    const flott = performance.now() < (this.wachBis ?? 0) ? 1.2 : 1; w.tritt = false;
     if (this.automat.an) { this.automat.takt(dt); w.tempo = 0; }
-    else if (staerke > 0.12) {
+    else if (this.braut) this.weg = [];
+    else if (w.s && w.h !== SITZT && !this.weg.length) {
+      // Skateboard: Schwung aufbauen, in Kurven legen, ausrollen
+      if (staerke > 0.12) {
+        if (w.h !== STEHT) this.steheAuf(); this.vorhaben = null; this.ganz = false;
+        const a = this.sicht.az + PI - Math.atan2(rechts, vor), v = (this.rennt || this.stickRennt ? ROLLEN : ROLLEN * 0.72) * flott * staerke, z = 1 - Math.exp(-dt * 1.9);
+        w.vx = (w.vx ?? 0) + (Math.sin(a) * v - (w.vx ?? 0)) * z; w.vz = (w.vz ?? 0) + (Math.cos(a) * v - (w.vz ?? 0)) * z; w.tritt = true;
+        if (!this.zieht) this.ziel.az += Math.sin(winkel(this.ziel.az + PI, a)) * 1.1 * staerke * dt;
+      } else { const b = Math.exp(-dt * 0.75); w.vx = (w.vx ?? 0) * b; w.vz = (w.vz ?? 0) * b; if (Math.hypot(w.vx, w.vz) < 0.12) w.vx = w.vz = 0; }
+      if (w.vx || w.vz) {
+        const v = Math.hypot(w.vx, w.vz); [w.x, w.z] = this.plan.schritt(w.x, w.z, w.vx * dt, w.vz * dt);
+        const echt = Math.hypot(w.x - von[0], w.z - von[1]) / Math.max(dt, 0.001); if (echt < v * 0.6) { if (v > 3) this.klang('brett', w, 0.7); w.vx = (w.x - von[0]) / Math.max(dt, 0.001) * 0.6; w.vz = (w.z - von[1]) / Math.max(dt, 0.001) * 0.6; }
+        if (v > 0.3) w.soll = Math.atan2(w.vx, w.vz);
+      }
+    } else if (staerke > 0.12) {
       if (w.h !== STEHT) this.steheAuf();
       this.weg = []; this.vorhaben = null; this.ganz = false;
-      const a = this.sicht.az + PI - Math.atan2(rechts, vor), v = (this.rennt || this.stickRennt ? RENNEN : GEHEN) * staerke * dt;
+      const a = this.sicht.az + PI - Math.atan2(rechts, vor), v = (this.rennt || this.stickRennt ? RENNEN : GEHEN) * flott * staerke * dt;
       [w.x, w.z] = this.plan.schritt(w.x, w.z, Math.sin(a) * v, Math.cos(a) * v); w.soll = a;
       // Die Kamera dreht sich langsam hinter die Figur, außer man läuft auf sie zu.
       if (!this.zieht) this.ziel.az += Math.sin(winkel(this.ziel.az + PI, a)) * 0.85 * staerke * dt;
     } else if (this.weg.length) {
-      let rest = (this.weg.length > 1 || Math.hypot(this.weg[0][0] - w.x, this.weg[0][1] - w.z) > 1.3 ? RENNEN : GEHEN) * dt;
+      let rest = (this.weg.length > 1 || Math.hypot(this.weg[0][0] - w.x, this.weg[0][1] - w.z) > 1.3 ? RENNEN * (w.s ? 1.35 : 1) : GEHEN) * flott * dt; w.vx = w.vz = 0; w.tritt = !!w.s;
       while (rest > 0 && this.weg.length) {
         const [x, q] = this.weg[0], d = Math.hypot(x - w.x, q - w.z);
         if (d > 0.02) w.soll = Math.atan2(x - w.x, q - w.z);
@@ -431,43 +469,103 @@ export class Buero3D {
       }
       if (!this.weg.length) { const v = this.vorhaben; this.vorhaben = null; v?.tu(); }
     }
-    if (w.h === WINKT && (w.gesteBis -= dt) <= 0) w.h = STEHT;
+    if (w.h > SITZT && (w.gesteBis -= dt) <= 0) w.h = STEHT;
     if (w.soll != null) { const d = winkel(w.r, w.soll); w.r = winkel(0, w.r + d * (1 - Math.exp(-dt * 12))); if (Math.abs(d) < 0.01) w.soll = null; }
     w.tempo += (Math.hypot(w.x - von[0], w.z - von[1]) / Math.max(dt, 0.001) - w.tempo) * (1 - Math.exp(-dt * 14));
-    return staerke > 0.12 || this.weg.length > 0 || w.soll != null || w.tempo > 0.05 || w.h > SITZT || this.automat.an;
+    return staerke > 0.12 || this.weg.length > 0 || w.soll != null || w.tempo > 0.05 || w.h > SITZT || w.hoch > 0 || w.k === 2 || !!this.braut || this.automat.an;
   }
   meldeOrt(jetzt) {
     const w = this.selbst; if (!w || jetzt - this.gemeldetUm < 100) return;
-    const o = { x: +w.x.toFixed(2), z: +w.z.toFixed(2), r: +w.r.toFixed(2), h: w.h, k: w.k }, s = JSON.stringify(o);
+    const o = { x: +w.x.toFixed(2), z: +w.z.toFixed(2), r: +w.r.toFixed(2), h: w.h, k: w.k, y: +w.hoch.toFixed(2), s: w.s }, s = JSON.stringify(o);
     if (s === this.gemeldet) return;
     this.gemeldet = s; this.gemeldetUm = jetzt; this.melde(o);
   }
-  bewegeLaeufer(w, dt, jetzt) {
-    if (w.spur) {
-      const o = w.spur.bei(jetzt), v = Math.hypot(o.x - w.x, o.z - w.z) / Math.max(dt, 0.001);
-      w.x = o.x; w.z = o.z; w.r = o.r; w.tempo += (Math.min(v, 9) - w.tempo) * (1 - Math.exp(-dt * 10));
+  sitzhoehe(w) { return this.sitze.reduce((a, b) => (Math.hypot(b.x - w.x, b.z - w.z) < Math.hypot(a.x - w.x, a.z - w.z) ? b : a)).y; }
+  /** Agents ohne Aufgabe gehen ab und zu los. Kommt Arbeit, laufen sie zurück. */
+  spaziere(jetzt) {
+    if (this.ruhig) return;
+    for (const [key, r] of this.raeume) {
+      if (r.p?.art !== 'agent') continue;
+      const id = Number(key.slice(1)), frei = r.p.status === 'wartet' && !this.notaus && this.ganzDa, p = frei && ausflug(id, jetzt, this.etage.ziele); let w = this.laeufer.get(key), o = null;
+      if (p) {
+        let weg = this.wege.get(key); if (weg?.s !== p.schluessel) { const sitz = [r.ziel.x + r.sitz[0], r.ziel.z + r.sitz[1]]; weg = { s: p.schluessel, p: [sitz, ...this.plan.weg(...sitz, ...p.ort)] }; this.wege.set(key, weg); }
+        o = stelle(p, weg.p);
+      }
+      if (!o) { if (w) this.laeuferWeg(key); continue; }
+      if (!w) { w = this.neuerLaeufer(key, { ...o, r: o.r ?? 0 }); w.agent = true; w.gruppe.visible = true; }
+      const d = Math.hypot(o.x - w.x, o.z - w.z), dt = Math.max(0.001, (jetzt - (w.zuletzt ?? jetzt)) / 1000); w.zuletzt = jetzt; w.x = o.x; w.z = o.z; w.h = o.h; w.k = o.k; w.tempo += (Math.min(d / dt, 4) - w.tempo) * Math.min(1, dt * 8);
+      const nah = !o.geht && this.naechster(w), blick = nah ? Math.atan2(nah[0] - w.x, nah[1] - w.z) : o.r; w.r = winkel(0, w.r + winkel(w.r, blick) * (1 - Math.exp(-dt * 7)));
     }
-    const f = w.f, [l, r] = f.beine, zu = 1 - Math.exp(-dt * 14), lauf = Math.min(1, w.tempo / GEHEN), renn = klemme((w.tempo - GEHEN) / (RENNEN - GEHEN), 0, 1), sitzt = w.h === SITZT, g = this.ruhig ? 0 : 1;
-    w.t += dt; w.schritt += w.tempo * dt * 2.35;
-    const s = Math.sin(w.schritt), c = Math.cos(w.schritt), t = w.t, tanz = w.h === TANZT && !sitzt, takt = t * 7.4, weit = (0.62 + renn * 0.35) * lauf;
-    const nach = (o, x, z = 0, y = 0) => { o.rotation.x += (x - o.rotation.x) * zu; o.rotation.z += (z - o.rotation.z) * zu; o.rotation.y += (y - o.rotation.y) * zu; };
-    if (sitzt) { nach(l, -1.5); nach(r, -1.5); nach(l.knie, 1.42); nach(r.knie, 1.42); }
-    else if (tanz) { nach(l, -0.55 * Math.max(0, Math.sin(takt)), -0.12); nach(r, -0.55 * Math.max(0, -Math.sin(takt)), 0.12); nach(l.knie, 0.9 * Math.max(0, Math.sin(takt))); nach(r.knie, 0.9 * Math.max(0, -Math.sin(takt))); }
-    else { nach(l, -s * weit); nach(r, s * weit); nach(l.knie, Math.max(0, -c) * weit * 1.5 + 0.04); nach(r.knie, Math.max(0, c) * weit * 1.5 + 0.04); }
-    if (tanz) { nach(f.links, -0.4, -1.5 - Math.sin(takt) * 0.9); nach(f.rechts, w.k ? -1.05 : -0.4, w.k ? 0 : 1.5 - Math.sin(takt) * 0.9); }
-    else {
-      nach(f.links, sitzt ? -0.75 : s * weit * 0.95, sitzt ? 0.12 : -0.05);
-      if (w.h === WINKT && !w.k) nach(f.rechts, -0.15, 2.55 + Math.sin(t * 11) * 0.38); else if (w.k) nach(f.rechts, -1.05, -0.12); else nach(f.rechts, sitzt ? -0.75 : -s * weit * 0.95, sitzt ? -0.12 : 0.05);
+  }
+  /** Die Skateboards hängen an der Wand oder rollen unter den Füßen. Wer sitzt, legt das Brett neben sich. */
+  bewegeBretter(dt) {
+    let laut = 0;
+    for (const g of this.bretter) {
+      const w = [...this.laeufer.values()].find(l => l.s === g.nr);
+      if (!w) { const o = this.etage.brettort[g.nr - 1]; g.position.set(o.x - 0.08, o.y, o.z); g.quaternion.set(0.5, 0.5, -0.5, 0.5); continue; } // Rollen zeigen in den Raum
+      if (w.h === SITZT) { const a = w.r + 1.2; g.position.set(w.x + Math.sin(a) * 0.75, 0, w.z + Math.cos(a) * 0.75); g.rotation.set(0, w.r + 0.3, 0); continue; }
+      const kipp = klemme(winkel(g.warR ?? w.r, w.r) / Math.max(dt, 0.004) * 0.05, -0.28, 0.28); g.warR = w.r; g.kipp = (g.kipp ?? 0) + (kipp - (g.kipp ?? 0)) * Math.min(1, dt * 8);
+      g.position.set(w.x, w.hoch * 0.92, w.z); g.rotation.set(w.hoch > 0.03 ? -0.3 * Math.cos(Math.min(1, w.hoch) * PI) : 0, w.r, -g.kipp, 'YXZ');
+      const h = this.selbst; if (w.hoch < 0.03 && h) laut = Math.max(laut, Math.min(1, w.tempo / 7) * Math.max(0, 1 - Math.hypot(w.x - h.x, w.z - h.z) / 14));
     }
-    if (w.h === WINKT && w.k) nach(f.links, -0.15, -2.55 - Math.sin(t * 11) * 0.38);
-    w.tasse.visible = w.k; f.mund.froh.visible = w.h >= WINKT; f.mund.ruhig.visible = w.h < WINKT; f.augen.scale.y = t % 4.3 > 4.18 ? 0.12 : 1;
-    const y = sitzt ? this.etage.sitze.reduce((a, b) => (Math.hypot(b.x - w.x, b.z - w.z) < Math.hypot(a.x - w.x, a.z - w.z) ? b : a)).y : 0; w.y += (y - w.y) * zu;
-    f.gruppe.position.y = w.y + (tanz ? Math.abs(Math.sin(takt)) * 0.07 : Math.abs(c) * 0.045 * lauf) * g; f.gruppe.rotation.set((0.05 + renn * 0.1) * lauf, tanz ? Math.sin(takt / 2) * 0.45 : 0, tanz ? Math.sin(takt) * 0.07 : 0);
-    // Blick zu dem, der einem gegenübersteht
-    let kopf = lauf > 0.2 ? 0 : Math.sin(t * 0.5) * 0.12 * g, nick = 0;
-    if (lauf < 0.2) { const n = this.naechster(w); if (n) { kopf = klemme(winkel(w.r, Math.atan2(n[0] - w.x, n[1] - w.z)), -0.95, 0.95); nick = 0.04; } }
-    f.kopf.rotation.y += (kopf - f.kopf.rotation.y) * zu * 0.5; f.kopf.rotation.x += (nick - f.kopf.rotation.x) * zu * 0.5; f.kopf.rotation.z = tanz ? Math.sin(takt) * 0.1 : 0;
-    w.gruppe.position.set(w.x, 0, w.z); w.gruppe.rotation.y = w.r; w.schatten.visible = !sitzt;
+    this.ton?.rollen(laut);
+  }
+  // ---------------------------------------------------------------- Dinge im Raum: Licht, Klima, Fernseher, Regale, Uhr
+  /** Gemeinsamer Zustand vom Server: { licht, klima, tv }. */
+  dinge(d) { this.dingestand = d; this.zeigeFernseher(); this.ton?.klima(d.klima); this.schmutzig = true; }
+  baueKlima(e) {
+    const p = [], a = []; for (const k of e.klima) for (let i = 0; i < 70; i++) { const u = Math.random() - 0.5; p.push(k.x + (k.vx ? 0 : u * 1.15), 2.76, k.z + (k.vx ? u * 1.15 : 0)); a.push(Math.random(), k.vx, k.vz); }
+    const g = new T.BufferGeometry(), m = punktstoff(1.9); g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setAttribute('b', new T.Float32BufferAttribute(a, 3));
+    m.vertexShader = `attribute vec3 b; uniform float g, px, zeit; varying float v; void main() { float t = fract(b.x + zeit * .32); vec3 q = position + vec3(b.y, 0., b.z) * t * 1.7; q.y -= t * t * 1.5; v = .55 * sin(3.14 * t); vec4 m = modelViewMatrix * vec4(q, 1.); gl_Position = projectionMatrix * m; gl_PointSize = g * px; }`;
+    this.luft = new T.Points(g, m); this.luft.frustumCulled = false; m.uniforms.hell.value = 0; this.haus.add(this.luft);
+    // Dampf und Strahl an der Kaffeemaschine
+    const d = [], q = []; for (let i = 0; i < 46; i++) { d.push(e.maschine[0], e.maschine[1], e.maschine[2] + (i % 2 ? 0.2 : -0.2)); q.push(Math.random(), Math.random() * 6.3, i < 16 ? 1 : 0); }
+    const n = new T.BufferGeometry(), f = punktstoff(2.4); n.setAttribute('position', new T.Float32BufferAttribute(d, 3)); n.setAttribute('b', new T.Float32BufferAttribute(q, 3));
+    f.vertexShader = `attribute vec3 b; uniform float g, px, zeit; varying float v; void main() { float t = fract(b.x + zeit * (b.z > .5 ? 1.6 : .5)); vec3 q = position; if (b.z > .5) { q.y += .3 * (1. - t); v = 1.; } else { q.y += .1 + t * .75; q.x += sin(b.y + t * 5.) * .07 * t; q.z += cos(b.y * 2. + t * 4.) * .07 * t; v = .5 * sin(3.14 * t); } vec4 m = modelViewMatrix * vec4(q, 1.); gl_Position = projectionMatrix * m; gl_PointSize = g * px; }`;
+    this.dampf = new T.Points(n, f); this.dampf.visible = false; this.haus.add(this.dampf);
+  }
+  /** Läuft ein Video, wird der Bildschirm durchsichtig und gibt den Blick auf das Video hinter der Leinwand frei. */
+  zeigeFernseher() {
+    const f = this.etage?.fernseher, tv = this.dingestand.tv; if (!f) return;
+    const m = f.flaeche.material, an = !!tv; f.flaeche.renderOrder = an ? -1 : 0;
+    if (an) { Object.assign(m, { map: null, transparent: true, opacity: 0, blending: T.NoBlending, fog: false }); m.color.set('#000'); m.needsUpdate = true; return; }
+    Object.assign(m, { map: f.schirm, transparent: false, opacity: 1, blending: T.NormalBlending, fog: true }); m.color.set('#fff'); m.needsUpdate = true;
+    f.schirm.male((g, b, h) => {
+      g.fillStyle = '#060608'; g.fillRect(0, 0, b, h); g.fillStyle = '#fff'; const z = 460;
+      for (let i = 0; i < z; i++) { const a = i * 2.39996, r = Math.sqrt(i / z) * 150; g.globalAlpha = 0.15 + 0.6 * (1 - r / 160); g.beginPath(); g.arc(b / 2 + Math.cos(a) * r, 205 + Math.sin(a) * r, 2.2, 0, 7); g.fill(); }
+      g.globalAlpha = 1; g.beginPath(); g.moveTo(b / 2 - 26, 165); g.lineTo(b / 2 - 26, 245); g.lineTo(b / 2 + 44, 205); g.fill();
+      g.textAlign = 'center'; g.font = '760 50px Overpass, "Segoe UI", sans-serif'; g.fillText('Was schauen wir?', b / 2, 442); g.fillStyle = '#a0a0a5'; g.font = '520 30px Overpass, "Segoe UI", sans-serif'; g.fillText('Setz dich und drück E, um ein YouTube-Video einzuschalten', b / 2, 494);
+    });
+  }
+  /** Buchrücken im mittleren Fach: je Monat ein Buch. */
+  buecher(liste) { this.buchliste = liste; this.zeigeRegale(); this.schmutzig = true; }
+  zeigeRegale() {
+    for (const r of this.etage?.regale ?? []) r.bild.male((g, b, h) => {
+      let x = 26; const z = this.buchliste ?? [];
+      for (const [i, t] of z.slice(0, 16).entries()) {
+        const w = 82; g.fillStyle = i ? '#141418' : '#f2f2f4'; g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = 3; g.beginPath(); g.roundRect(x, 8, w, h - 10, 5); g.fill(); g.stroke();
+        g.save(); g.translate(x + w / 2, h / 2 - 6); g.rotate(PI / 2); g.fillStyle = i ? '#fff' : '#0b0b0d'; g.font = '740 33px Overpass, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, 0, 3, h - 46); g.restore();
+        g.setLineDash([2, 6]); g.strokeStyle = i ? 'rgba(255,255,255,.7)' : 'rgba(0,0,0,.6)'; for (const q of [24, h - 20]) { g.beginPath(); g.moveTo(x + 9, q); g.lineTo(x + w - 9, q); g.stroke(); } g.setLineDash([]); x += w + 7;
+      }
+      g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '700 38px Overpass, "Segoe UI", sans-serif'; g.textAlign = 'left'; g.fillText('Berichte', x + 28, h - 34); g.setLineDash([2, 9]); g.lineCap = 'round'; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 4; g.beginPath(); g.moveTo(x + 28, h - 14); g.lineTo(b - 20, h - 14); g.stroke(); g.setLineDash([]);
+    });
+  }
+  zeigeUhr() {
+    const d = new Date(), s = `${d.getHours()}:${d.getMinutes()}`; if (s === this.uhrzeit) return; this.uhrzeit = s; this.etage.stadt.uhr(d);
+    this.etage.uhr.male((g, B) => {
+      g.translate(B / 2, B / 2); g.fillStyle = '#0c0c0f'; g.strokeStyle = '#fff'; g.lineWidth = 7; g.beginPath(); g.arc(0, 0, 120, 0, 7); g.fill(); g.stroke(); g.fillStyle = '#fff';
+      for (let i = 0; i < 60; i++) { const a = i / 30 * PI; g.globalAlpha = i % 5 ? 0.35 : 1; g.beginPath(); g.arc(Math.sin(a) * 102, -Math.cos(a) * 102, i % 5 ? 2 : 5, 0, 7); g.fill(); } g.globalAlpha = 1; g.lineCap = 'round';
+      for (const [a, l, w] of [[(d.getHours() % 12 + d.getMinutes() / 60) / 6 * PI, 58, 11], [d.getMinutes() / 30 * PI, 88, 7]]) { g.lineWidth = w; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.sin(a) * l, -Math.cos(a) * l); g.stroke(); } g.setTransform(1, 0, 0, 1, 0, 0);
+    });
+  }
+  /** Steht eine Innenwand zwischen Kamera und Figur? */
+  blende(zu, w) {
+    const k = this.kamera.position;
+    for (const q of this.etage.waende) {
+      let zwischen = false; const x = q.a[0];
+      if (w && !this.ganz && (k.x - x) * (w.x - x) < 0) { const t = (x - w.x) / (k.x - w.x), z = w.z + (k.z - w.z) * t, y = 0.6 + (k.y - 0.6) * t; zwischen = y < q.hoch + 0.3 && z > q.a[1] - 0.4 && z < q.b[1] + 0.4; }
+      q.o += ((zwischen ? 0.1 : 1) - q.o) * zu(9); q.stoffe[0].opacity = q.stoffe[2].opacity = q.o; q.stoffe[1].opacity = 0.2 + q.o * 0.8; q.stoffe[0].depthWrite = q.o > 0.5;
+    }
   }
   /** Ort der nächsten Person in Sprechweite. */
   naechster(w) {
@@ -531,7 +629,7 @@ export class Buero3D {
     if (!this.unterwegs && this.selbst?.tempo > 1) { this.unterwegs = true; setTimeout(() => this.kasten.querySelector('.anleitung')?.classList.add('fort'), 2500); }
     if (jetzt - (this.gesucht ?? 0) < 100) return;
     this.gesucht = jetzt;
-    const t = this.ganz ? null : this.sucheTun(), s = t ? `${t.id}|${t.text}` : '';
+    const t = this.ganz ? null : this.sucheTun(), s = t ? `${t.id}|${t.text}|${t.zweit?.text}` : '';
     if (s !== this.tunstand) { this.tunstand = s; this.unterE = t?.id; this.tun(t); }
   }
 
@@ -567,7 +665,7 @@ export class Buero3D {
     const boden = hoch => { const p = strahl.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -hoch), new T.Vector3()); return p && Math.abs(p.x) < WEIT && p.z > NORD && p.z < this.etage.rand[3] ? p : null; };
     const klick = e => {
       const key = this.treffe(e); if (key) return this.geheZu(key);
-      const s = boden(0.42), sitz = s && this.etage.sitze.find(q => Math.hypot(q.x - s.x, q.z - s.z) < 0.5);
+      const s = boden(0.42), sitz = s && this.sitze.find(q => q.pc == null && Math.hypot(q.x - s.x, q.z - s.z) < 0.5);
       if (sitz) return this.laufe(...sitz.vor, { key: 'sitz', tu: () => this.setze(sitz) });
       const p = boden(0); if (p) this.laufe(p.x, p.z);
     };
@@ -593,8 +691,8 @@ export class Buero3D {
       this.beruehrt = performance.now(); this.rennt = e.shiftKey; this.schmutzig = true;
       if (TASTEN[e.code]) { if (this.automat?.an) { if (!e.repeat) this.automat.lenke(TASTEN[e.code][0]); } else this.gedrueckt.add(e.code); }
       else if (e.repeat) return;
-      else if (e.code === 'KeyE') this.nutze();
-      else if (e.key === '1') this.geste(WINKT); else if (e.key === '2') this.geste(TANZT);
+      else if (e.code === 'KeyE') this.nutze(); else if (e.code === 'KeyQ') this.nutze(true); else if (e.code === 'Space') this.springe();
+      else if (/^[0-9]$/.test(e.key)) this.geste(emoteNach(e.key)); else if (e.code === 'KeyF') this.aktion('emotes');
       else if (e.key === '+') this.naeher(0.8); else if (e.key === '-') this.naeher(1.25);
       else if (e.key === 'Escape') { if (this.automat?.an) this.automat.ende(); else if (this.ganz) this.uebersicht(false); else this.ansprechen(null); }
       else return;
@@ -607,7 +705,7 @@ export class Buero3D {
   }
 
   // ---------------------------------------------------------------- Bild
-  stoffe() { return [this.punkte, this.feinpunkte, this.etage?.welle, this.etage?.led].filter(Boolean); }
+  stoffe() { return [this.punkte, this.feinpunkte, this.etage?.welle, this.etage?.led, this.etage?.stadt.auto, this.luft?.material, this.dampf?.material].filter(Boolean); }
   groesse() {
     const b = this.kasten.clientWidth, h = this.kasten.clientHeight;
     this.sichtbar = !!(b && h);
@@ -639,12 +737,12 @@ export class Buero3D {
     this.letzte = jetzt; this.schmutzig = false;
     if (!this.ruhig) this.zeit += dt;
     const uhr = performance.now(), rege = this.gehe(dt);
-    for (const w of this.laeufer.values()) this.bewegeLaeufer(w, dt, uhr);
+    this.spaziere(Date.now()); for (const w of this.laeufer.values()) bewegeFigur(w, dt, uhr, this); this.bewegeBretter(dt); this.zeigeUhr();
     this.bewege(this.ruhig ? 9 : dt, dt);
     if (this.ruhig && (rege || this.laeufer.size > 1)) this.schmutzig = true;
-    this.r.render(this.szene, this.kamera);
+    this.r.render(this.szene, this.kamera); this.nachBild?.();
     this.setzeSchilder(uhr); this.meldeOrt(uhr);
-    if (!this.gezeigt) { this.gezeigt = true; this.kasten.classList.remove('laedt'); }
+    if (!this.gezeigt) { this.gezeigt = true; setTimeout(() => { this.ganzDa = true; }, 2500); this.kasten.classList.remove('laedt'); }
   }
   /** Schafft der Rechner es nicht flüssig, wird das Bild etwas gröber gerechnet, und wieder feiner, sobald Luft ist. */
   messe(s) {
@@ -662,7 +760,7 @@ export class Buero3D {
   }
   bewege(dt, echt) {
     const zu = k => 1 - Math.exp(-dt * k), t = this.zeit, s = this.sicht, z = this.ziel, e = this.etage, w = this.selbst;
-    if (this.ganz) z.z.copy(this.ganzOrt); else if (this.automat.an) z.z.set(e.automat[0] - 0.9, 1.35, e.automat[1]); else if (w) z.z.set(w.x, 1.42 + w.y, w.z);
+    if (this.ganz) z.z.copy(this.ganzOrt); else if (this.automat.an) z.z.set(e.automat[0] - 0.9, 1.35, e.automat[1]); else if (w) z.z.set(w.x, 1.42 + w.y + w.hoch * 0.4, w.z);
     // Der Blickpunkt folgt dicht, damit die Figur beim Rennen im Bild bleibt; nach einem Wechsel gleitet er.
     if (this.ganz !== this.warGanz) { this.warGanz = this.ganz; this.gleitet = 1; } this.gleitet = Math.max(0, (this.gleitet ?? 1) - echt / 1.3);
     const folge = zu(3 + 11 * (1 - this.gleitet)), dreh = zu(this.zieht ? 22 : this.schwenkt ? 2.8 : 7); if (Math.abs(z.az - s.az) < 0.01) this.schwenkt = false;
@@ -671,7 +769,10 @@ export class Buero3D {
     if (this.automat.an) z.az = az;
     this.kamera.position.set(s.z.x + Math.sin(az) * Math.cos(ne) * s.d, Math.max(0.35, s.z.y + Math.sin(ne) * s.d), s.z.z + Math.cos(az) * Math.cos(ne) * s.d);
     this.kamera.lookAt(s.z); this.kamera.updateMatrixWorld();
-    this.szene.fog.near = s.d + 16; this.szene.fog.far = s.d + 78;
+    this.szene.fog.near = s.d + 22; this.szene.fog.far = s.d + 95;
+    // Licht: hell oder gedimmt, für alle gleich
+    const heiter = this.dingestand.licht ? 1 : 0; if (this.heiter !== heiter) { this.heiter = Math.abs(heiter - this.heiter) < 0.01 ? heiter : this.heiter + (heiter - this.heiter) * zu(5); const h = this.heiter; this.himmel.intensity = 0.42 + 1.33 * h; this.sonne.intensity = 0.25 + 2.25 * h; this.kante.intensity = 0.7 + h; }
+    this.blende(zu, w); this.luft.material.uniforms.zeit.value = t; const luft = this.luft.material.uniforms.hell; luft.value += ((this.dingestand.klima ? 1 : 0) - luft.value) * zu(3); this.luft.visible = luft.value > 0.01; this.dampf.visible = !!this.braut; this.dampf.material.uniforms.zeit.value = t; e.stadt.auto.uniforms.zeit.value = t;
     if (w) w.gruppe.visible = !(this.automat.an) && s.d > 1.2;
     e.welle.uniforms.zeit.value = t; e.led.uniforms.hell.value = this.notaus ? 0.2 : 0.75 + 0.25 * Math.sin(t * 7) * Math.sin(t * 2.3);
     this.leuchtfeuer.material.opacity = 0.35 + 0.65 * Math.max(0, Math.sin(t * 1.6)) ** 6;
@@ -714,13 +815,13 @@ export class Buero3D {
     if (r.stehlicht) r.stehlicht.material.opacity = klemme(r.hell - 0.42, 0, 1) * 0.75;
     r.schein.material.opacity += (r.zielSchein * (1 + 0.08 * Math.sin(q * 5)) - r.schein.material.opacity) * zu(4);
     r.rand.material.opacity += ((gewaehlt ? 1 : unter ? 0.7 : 0) - r.rand.material.opacity) * zu(9);
-    const da = !(r.p.art === 'chef' && (r.p.status === 'aus' || this.laeufer.has(r.p.key))); // wer herumläuft oder weg ist, sitzt nicht am Tisch
+    const da = !((r.p.art === 'chef' && r.p.status === 'aus') || this.laeufer.has(r.p.key)); // wer herumläuft oder weg ist, sitzt nicht am Tisch
     if (f.gruppe.visible !== da) { f.gruppe.visible = da; this.r.shadowMap.needsUpdate = true; }
-    if (!da) { if (r.tafeln) this.bewegeTafeln(r, q, zu); return; }
+    if (!da) { r.zeichen.material.opacity = 0; if (r.tafeln) this.bewegeTafeln(r, q, zu); return; }
     // Wer angesprochen werden kann, schaut auf. Auch wer gerade döst.
     const px = r.gruppe.position.x + r.sitz[0], pz = r.gruppe.position.z + r.sitz[1]; let nah = null, weit = r.p.status === 'aus' ? 0 : 3.4;
     for (const l of this.laeufer.values()) { const d = Math.hypot(l.x - px, l.z - pz); if (d < weit) { weit = d; nah = l; } }
-    const k = f.kopf, doest = r.schlaeft && !nah, wach = r.tippt && !nah, aus = r.p.status === 'aus';
+    const k = f.kopf, doest = r.schlaeft && !nah && !this.laeufer.has(r.p.key), wach = r.tippt && !nah, aus = r.p.status === 'aus';
     f.zu.visible = doest; f.augen.visible = !doest;
     const blick = nah ? klemme(winkel(0.16, Math.atan2(nah.x - px, nah.z - pz)), -1.1, 1.1) : 0;
     const nickX = nah ? -0.1 : doest ? 0.3 + Math.sin(q * 0.9) * 0.05 : wach ? 0.06 + Math.sin(q * 1.3) * 0.035 : -0.08 + (aus ? 0 : Math.sin(q * 0.8) * 0.02);
@@ -735,6 +836,7 @@ export class Buero3D {
   }
   bewegeTafeln(r, q, zu) { r.tafeln.forEach((m, j) => { m.material.opacity += ((m.zeigt ? 1 : 0) - m.material.opacity) * zu(5); if (!m.zeigt && m.material.opacity < 0.02) m.visible = false; m.position.y += (2.6 + Math.sin(q * 1.1 + j) * 0.03 - m.position.y) * zu(6); }); }
 }
+const emoteNach = taste => EMOTES.find(e => e.taste === taste)?.h;
 const V3 = p => new T.Vector3(...p);
 /** Gibt den Speicher der Grafikkarte wieder frei. */
 function leere(gruppe, behalten = []) {

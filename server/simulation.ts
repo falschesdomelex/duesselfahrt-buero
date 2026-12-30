@@ -49,7 +49,7 @@ export interface Ausgang {
   agent(id: number): void; nachricht(n: Nachricht): void; verlauf(v: object): void; kosten(): void;
   notaus(aktiv: boolean): void; betrieb(): void; auftraege(): void;
 }
-export type Selbst = 'nimm' | 'zurueck' | 'fertig';
+export type Selbst = 'bestaetige' | 'nimm' | 'zurueck' | 'fertig';
 /** Was das Portal vom Betrieb braucht, egal ob Testbetrieb oder echte Agents. */
 export interface Betrieb {
   readonly test: boolean;

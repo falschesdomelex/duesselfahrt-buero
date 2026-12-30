@@ -9,13 +9,13 @@ const E = new T.Euler(), Q = new T.Quaternion(), P = new T.Vector3(), S = new T.
 export const lage = (x = 0, y = 0, z = 0, { rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx } = {}) =>
   new T.Matrix4().compose(P.set(x, y, z).clone(), Q.setFromEuler(E.set(rx, ry, rz)).clone(), S.set(sx, sy, sz).clone());
 const WUERFEL = new T.BoxGeometry(1, 1, 1), KUGEL = new T.SphereGeometry(1, 18, 13), KLEIN = new T.SphereGeometry(1, 10, 7);
-const NORMAL = new T.Matrix3(), V = new T.Vector3(), F = new T.Color();
+const NORMAL = new T.Matrix3(), V = new T.Vector3(), F = new T.Color(), KANTEN = new WeakMap(), FLACH = new WeakMap();
 
 /** Sammelt viele Teile zu einem Netz und einem Liniennetz. So braucht ein ganzer Raum nur zwei Zeichenbefehle. */
 export class Bauer {
   constructor() { this.p = []; this.n = []; this.c = []; this.lp = []; this.lc = []; }
   teil(geo, farbe, m = lage(), linie = 0) {
-    const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, n = g.attributes.normal;
+    const g = geo.index ? (FLACH.get(geo) ?? (FLACH.set(geo, geo.toNonIndexed()), FLACH.get(geo))) : geo, p = g.attributes.position, n = g.attributes.normal;
     NORMAL.getNormalMatrix(m); F.set(farbe);
     for (let i = 0; i < p.count; i++) {
       V.fromBufferAttribute(p, i).applyMatrix4(m); this.p.push(V.x, V.y, V.z);
@@ -26,7 +26,7 @@ export class Bauer {
     return this;
   }
   kanten(geo, m, hell) {
-    const p = new T.EdgesGeometry(geo, 28).attributes.position;
+    let p = KANTEN.get(geo); if (!p) KANTEN.set(geo, p = new T.EdgesGeometry(geo, 28).attributes.position);
     for (let i = 0; i < p.count; i++) { V.fromBufferAttribute(p, i).applyMatrix4(m); this.lp.push(V.x, V.y, V.z); this.lc.push(hell, hell, hell); }
   }
   /** Quader; y ist die Unterkante. */
@@ -254,41 +254,36 @@ export function monitor(b, x, y, z, breite, dreh) {
   b.kasten(breite + 0.06, h + 0.06, 0.045, '#0d0d10', x, y + 0.2, z, 0.9, { ry: dreh }).kasten(0.07, 0.24, 0.04, STAHL, x - s * 0.04, y, z - c * 0.04, 0, { ry: dreh }).kasten(0.42, 0.018, 0.22, STAHL, x, y, z, 0.6, { ry: dreh });
   return { breite, h, x: x + s * 0.027, y: y + 0.23 + h / 2, z: z + c * 0.027, dreh };
 }
-export function regal(b, x, z, saat) {
-  const w = wuerfel(saat);
-  b.kasten(1.5, 0.05, 0.42, STAHL, x, 0, z, 0.5).kasten(0.05, 2.15, 0.42, STAHL, x - 0.75, 0, z, 0.5).kasten(0.05, 2.15, 0.42, STAHL, x + 0.75, 0, z, 0.5).kasten(1.55, 0.05, 0.42, STAHL, x, 2.15, z, 0.6);
-  for (let i = 0; i < 3; i++) {
-    const y = 0.1 + i * 0.7;
-    b.kasten(1.5, 0.035, 0.4, STAHL, x, y, z, 0.5);
-    for (let bx = x - 0.66; bx < x + (i === 1 ? 0.05 : 0.6);) { const t = 0.05 + w() * 0.07, h = 0.36 + w() * 0.2; b.kasten(t, h, 0.27, ['#2a2a30', '#45454d', '#6a6a73', '#a0a0a8'][Math.floor(w() * 4)], bx + t / 2, y + 0.035, z, 0.35); bx += t + 0.012; }
+/** Bücherwand entlang der z-Achse. blick ist die Seite, zu der die Bücher zeigen (1 = Osten, -1 = Westen). Das mittlere Fach bleibt für die Berichte frei. */
+export function buecherwand(b, x, z, lang, blick, saat) {
+  const w = wuerfel(saat), hoch = 2.4, tief = 0.42, faecher = [0.08, 0.62, 1.22, 1.84];
+  b.kasten(0.04, hoch, lang, '#121216', x - blick * (tief / 2 - 0.02), 0, z, 0.3).kasten(tief + 0.04, 0.06, lang + 0.08, STAHL, x, hoch, z, 0.8);
+  for (let i = 0; i <= 3; i++) b.kasten(tief, hoch, 0.05, STAHL, x, 0, z + (i / 3 - 0.5) * lang, 0.55);
+  for (const y of faecher) b.kasten(tief, 0.04, lang, STAHL, x, y, z, 0.6);
+  for (const [f, y] of faecher.entries()) if (f !== 2) for (let t = 0; t < 3; t++) {
+    const von = z + (t / 3 - 0.5) * lang + 0.06, bis = z + ((t + 1) / 3 - 0.5) * lang - 0.06, luecke = w() < 0.4 ? bis - 0.45 : bis;
+    for (let q = von; q < luecke - 0.08;) { const d = 0.045 + w() * 0.065, h = 0.3 + w() * 0.16; b.kasten(0.26, h, d, ['#2a2a30', '#45454d', '#6a6a73', '#a0a0a8'][Math.floor(w() * 4)], x + blick * 0.04, y + 0.04, q + d / 2, 0.35); q += d + 0.01; }
+    if (luecke < bis) { const art = Math.floor(w() * 3), q = bis - 0.2; if (art === 0) b.teil(new T.LatheGeometry([[0.08, 0], [0.08, 0.03], [0.02, 0.06], [0.02, 0.14], [0.09, 0.2], [0.11, 0.32], [0.09, 0.32], [0.001, 0.2]].map(p => new T.Vector2(...p)), 18), '#e9e9ec', lage(x, y + 0.04, q)); else if (art === 1) deko(b, 'kaktus', x, y + 0.04, q); else b.kugel('#c9c9cf', x, y + 0.17, q, 0.12).kasten(0.12, 0.05, 0.12, STAHL, x, y + 0.04, q, 0.5); }
   }
-  // Pokal
-  b.teil(new T.LatheGeometry([[0.09, 0], [0.09, 0.03], [0.02, 0.06], [0.02, 0.15], [0.1, 0.22], [0.12, 0.36], [0.1, 0.36], [0.001, 0.22]].map(p => new T.Vector2(...p)), 18), '#e9e9ec', lage(x + 0.42, 0.835, z));
+  return { y: faecher[2] + 0.04, hoch: faecher[3] - faecher[2] - 0.06 };
 }
+/** Skateboard, Länge entlang z, Rollen unten. Die Unterseite ist für die Wand gemustert. */
+export function skateboard(nr) {
+  const b = new Bauer(), form = new T.Shape(), w = 0.115, l = 0.41;
+  form.moveTo(-w, -l + 0.1).quadraticCurveTo(-w, -l, 0, -l).quadraticCurveTo(w, -l, w, -l + 0.1).lineTo(w, l - 0.1).quadraticCurveTo(w, l, 0, l).quadraticCurveTo(-w, l, -w, l - 0.1);
+  const g = new T.ExtrudeGeometry(form, { depth: 0.018, bevelEnabled: false, curveSegments: 8 }), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const q = Math.max(0, Math.abs(p.getY(i)) - 0.27); p.setZ(i, p.getZ(i) - q * q * 3.2); }
+  g.computeVertexNormals();
+  b.teil(g, nr === 1 ? '#ececef' : '#3a3a42', lage(0, 0.115, 0, { rx: PIH }), 0.9);
+  for (const z of [-0.25, 0.25]) { b.kasten(0.13, 0.03, 0.04, '#8a8a92', 0, 0.06, z, 0.3); for (const x of [-0.085, 0.085]) b.teil(new T.CylinderGeometry(0.032, 0.032, 0.035, 14), nr === 1 ? '#2a2a30' : '#f4f4f6', lage(x, 0.032, z, { rz: PIH })); }
+  for (let i = -2; i <= 2; i++) b.strich(0.8, [-0.07, 0.092, i * 0.08 - 0.05], [0.07, 0.092, i * 0.08 + 0.05]);
+  return b;
+}
+const PIH = Math.PI / 2;
 /** Bild an der Wand, passend zur Rolle. */
 export function wandbild(rolle, id, breite = 1.25) {
   const t = leinwand(276, 252), bild = new Image(276, 252);
   bild.onload = () => t.male(g => g.drawImage(bild, 0, 0, 276, 252));
   bild.src = schmuckbild(rolle, id);
   return new T.Mesh(new T.PlaneGeometry(breite, breite * 252 / 276), new T.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
-}
-
-// ---------------------------------------------------------------- Umgebung
-/** Düsseldorf bei Nacht: Häuser aus Linien, Fenster aus Punkten, dazu der Rheinturm. */
-export function skyline(boden) {
-  const w = wuerfel(17), b = new Bauer(), fenster = [];
-  const turm = [9.5, -17];
-  for (let reihe = 0; reihe < 4; reihe++) for (let x = -52 + reihe * 1.7; x < 52;) {
-    const br = 2 + w() * 3.4, t = 2 + w() * 2, h = 2.6 + w() * (3.2 + reihe * 1.7), z = -13 - reihe * 6 - w() * 2, mitte = x + br / 2;
-    if (Math.hypot(mitte - turm[0], (z - turm[1]) * 0.7) > 3.4) {
-      b.kasten(br, h, t, '#0c0c0f', mitte, boden, z, 0.34 - reihe * 0.055);
-      for (let fy = boden + 0.5; fy < boden + h - 0.3; fy += 0.42) for (let fx = x + 0.3; fx < x + br - 0.2; fx += 0.4) if (w() < 0.3) fenster.push([fx, fy, z + t / 2 + 0.03, (0.3 + w() * 0.6) * (1 - reihe * 0.17)]);
-    }
-    x += br + 0.4 + w() * 1.6;
-  }
-  const [tx, tz] = turm, form = (p, hell) => b.teil(new T.LatheGeometry(p.map(q => new T.Vector2(...q)), 14), '#1c1c21', lage(tx, boden, tz), hell);
-  form([[0.62, 0], [0.34, 3], [0.27, 8.6]], 0.42); form([[0.27, 8.4], [1.05, 9], [1.3, 9.35], [1.3, 9.7], [0.95, 10.05], [0.5, 10.2], [0.4, 10.7], [0.12, 10.8], [0.1, 12.2], [0.03, 13.8]], 0.75);
-  for (let i = 0; i < 40; i++) fenster.push([tx, boden + 0.7 + i * 0.19, tz + 0.66 - i * 0.0085, i % 5 ? 0.95 : 0.4]); // Lichtzeitpegel
-  for (let i = 0; i < 22; i++) { const r = i / 22 * Math.PI * 2; fenster.push([tx + Math.cos(r) * 1.32, boden + 9.52, tz + Math.sin(r) * 1.32, 1]); }
-  return { b, fenster, spitze: [tx, boden + 13.85, tz] };
 }

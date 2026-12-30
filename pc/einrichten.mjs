@@ -6,6 +6,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sende } from './melden.mjs';
+import { entferneTeam, gleicheAb } from './team.mjs';
 
 const heim = process.env.BUERO_HEIM ?? os.homedir();
 const ziel = path.join(heim, '.duesselfahrt-buero'), claude = path.join(heim, '.claude', 'settings.json');
@@ -27,7 +29,8 @@ const schreibe = () => {
 
 if (process.argv[2] === 'entfernen') {
   schreibe();
-  for (const d of ['pc.json', 'melden.mjs', 'auftrag.mjs']) fs.rmSync(path.join(ziel, d), { force: true });
+  entferneTeam(heim);
+  for (const d of ['pc.json', 'melden.mjs', 'auftrag.mjs', 'team.mjs']) fs.rmSync(path.join(ziel, d), { force: true });
   console.log('Die Hooks sind entfernt, dieser PC meldet nichts mehr.');
 } else {
   const konfig = path.join(ziel, 'pc.json'), alt = fs.existsSync(konfig) ? JSON.parse(fs.readFileSync(konfig, 'utf8')) : {};
@@ -35,12 +38,15 @@ if (process.argv[2] === 'entfernen') {
   const k = { adresse: process.env.BUERO_ADRESSE ?? alt.adresse ?? 'http://localhost:5410', token: alt.token ?? randomBytes(32).toString('base64url'), ordner: ordner.length ? ordner : alt.ordner ?? [] };
   fs.mkdirSync(ziel, { recursive: true });
   fs.writeFileSync(konfig, JSON.stringify(k, null, 2), { mode: 0o600 });
-  for (const d of ['melden.mjs', 'auftrag.mjs']) fs.copyFileSync(path.join(import.meta.dirname, d), path.join(ziel, d));
+  for (const d of ['team.mjs', 'melden.mjs', 'auftrag.mjs']) fs.copyFileSync(path.join(import.meta.dirname, d), path.join(ziel, d));
   const h = mehr => ({ hooks: [{ type: 'command', command: process.execPath, args: [path.join(ziel, 'melden.mjs')], timeout: 5, ...mehr }] });
-  const neu = { UserPromptSubmit: h(), PreToolUse: { matcher: 'Read|Edit|Write|NotebookEdit|Bash|PowerShell|Agent', ...h({ async: true }) }, Stop: h({ async: true }), Notification: h({ async: true }), SessionEnd: h() };
+  const neu = { UserPromptSubmit: h(), PreToolUse: { matcher: 'Read|Edit|Write|NotebookEdit|Bash|PowerShell|Agent', ...h({ async: true }) }, Stop: h({ async: true }), SubagentStart: { matcher: '^buero-', ...h({ async: true }) }, SubagentStop: { matcher: '^buero-', ...h({ async: true }) }, Notification: h({ async: true }), SessionEnd: h() };
   e.hooks ??= {};
   for (const [name, g] of Object.entries(neu)) (e.hooks[name] ??= []).push(g);
   schreibe();
+  // Ist das Büro gerade offen, stehen die Agents gleich in Claude bereit. Sonst beim nächsten Mal.
+  const { d } = await sende(k, { team: true }, 3000);
+  if (d.team) gleicheAb(d.team, heim);
   // Nur dieser Prüfwert kommt auf den Server, der Schlüssel selbst bleibt hier.
   console.log(createHash('sha256').update(k.token).digest('hex'));
 }

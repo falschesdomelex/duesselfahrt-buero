@@ -80,6 +80,11 @@ const ruhe = async () => { await bis(() => !s.laufende().length && !s.wartende()
 test('Auftrag direkt an einen Agent: live, Prüfung, Freigabe nur durch den Inhaber', async () => {
   const wer = team()[0], ich = () => s.agent(wer.id)!;
   const g = await auftrag('Hupe lauter machen', wer.id, 'partner');
+  // Vom Partner: Erst nach der Bestätigung des Inhabers geht es los, dann aber ohne weiteres Zutun.
+  await bis(() => s.kinder(g).some(x => /Bestätigung von Alex/.test(x.warum)));
+  assert.equal(w.anfragen.length, 0); assert.equal((await zustand()).auftraege.find((x: any) => x.id === g).stand, 'Wartet auf Bestätigung');
+  assert.equal((await ruf('partner', `/api/auftraege/${g}/selbst`, 'POST', { aktion: 'bestaetige' })).status, 403);
+  assert.equal((await ruf('inhaber', `/api/auftraege/${g}/selbst`, 'POST', { aktion: 'bestaetige' })).status, 200);
   const start = await lauf('arbeit'), id = start.id;
   assert.equal(start.von, 'Kim'); assert.equal(start.chefs, 'Alex (Inhaber) und Kim (Partner)'); assert.equal(start.gruppe, g); assert.notEqual(id, g);
   melde({ typ: 'werkzeug', auftrag: id, name: 'Read', datei: 'src/audio.js', was: '' });

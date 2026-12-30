@@ -2,6 +2,7 @@
 // Das Portal selbst kennt weder den API-Key noch die Container.
 import http from 'node:http';
 import { zufallsAussehen, zufallsName } from './aussehen.ts';
+import { plausch, RATLOS } from './plausch.ts';
 import { passend, voll, type Ausgang, type Betrieb, type Selbst } from './simulation.ts';
 import type { Agent, Auftrag, DiffZeile, Ergebnis, Konto, Speicher } from './speicher.ts';
 
@@ -330,6 +331,8 @@ export class Echtbetrieb implements Betrieb {
     }
     return '';
   }
+  /** Aufträge des Partners beginnen erst, wenn der Inhaber sie bestätigt hat. */
+  private unbestaetigt(x: Auftrag) { const g = this.s.auftrag(x.gruppe); return g?.art === 'auftrag' && !g.bestaetigt && g.von !== this.inhaber(); }
   private async weiter() {
     if (this.startet) { this.nochmal = true; return; }
     if (!this.verbunden || this.hinweis() || this.s.wert('notaus', '0') === '1') return;
@@ -346,7 +349,7 @@ export class Echtbetrieb implements Betrieb {
           const gleiche = lauf.filter(l => PLATZ[l.art] === PLATZ[x.art]).length;
           const a = (x.agent_id != null && this.s.agent(x.agent_id)) || (x.art === 'arbeit' ? passend(this.s, x.titel) : null);
           if (!a) continue;
-          const warum = gleiche >= PLAETZE[PLATZ[x.art]] ? 'Wartet auf einen freien Platz' : x.art === 'arbeit' ? this.hindernis(x, a) : !a.leitung && lauf.some(l => l.agent_id === a.id) ? 'Wartet' : '';
+          const warum = this.unbestaetigt(x) ? `Wartet auf die Bestätigung von ${this.inhaber()}` : gleiche >= PLAETZE[PLATZ[x.art]] ? 'Wartet auf einen freien Platz' : x.art === 'arbeit' ? this.hindernis(x, a) : !a.leitung && lauf.some(l => l.agent_id === a.id) ? 'Wartet' : '';
           if (warum !== x.warum) { this.s.auftragAendern(x.id, { warum }); geaendert = true; }
           if (!warum) { await this.starte(x, a); geaendert = true; }
           if (this.s.wert('notaus', '0') === '1') return;
@@ -403,6 +406,8 @@ export class Echtbetrieb implements Betrieb {
   }
 
   // ---- Wünsche der beiden Chefs
+  /** Was ein Agent gerade als Subagent in Claude tut. Setzt das Portal. */
+  einsatzVon: (id: number) => string = () => '';
   vonMensch(k: Konto, an: Agent, text: string, alsAuftrag: boolean) {
     const g = alsAuftrag ? this.s.auftragNeu(text, k.name, an.leitung ? null : an.id) : null;
     const verlauf = this.s.nachrichtNeu({ von_typ: 'konto', von_id: k.id, von_name: k.name, an_id: an.id, an_name: voll(an), text, auftrag_id: g?.id ?? null });
@@ -419,6 +424,9 @@ export class Echtbetrieb implements Betrieb {
       void this.weiter();
       return;
     }
+    // Was das Büro selbst weiß, beantwortet es sofort. Ohne KI bleibt nichts liegen, das nie beantwortet würde.
+    const kurz = this.hinweis() ? plausch(this.s, an, text, { hinweis: warum, einsatz: this.einsatzVon(an.id), wer: k.name }) : null;
+    if (kurz || !this.schluessel) { const t = setTimeout(() => this.sage(an, kurz ?? RATLOS), 500); t.unref(); return; }
     if (warum) this.sage(an, `Notiert, ich antworte später. ${warum}`);
     const alsGespraech = () => { this.s.auftragNeu(text, k.name, an.id, { art: 'gespraech' }); void this.weiter(); };
     const laufend = an.leitung ? undefined : this.s.laufende().find(x => x.agent_id === an.id);
@@ -458,14 +466,22 @@ export class Echtbetrieb implements Betrieb {
     const g = this.s.auftrag(id);
     if (g?.art !== 'auftrag' || (g.status !== 'offen' && g.status !== 'laeuft')) return 'Dieser Auftrag ist schon abgeschlossen.';
     const kinder = this.s.kinder(id), meins = kinder.find(x => x.art === 'selbst' && x.status === 'laeuft');
+    if (aktion === 'bestaetige') {
+      if (g.bestaetigt) return null;
+      this.s.auftragAendern(g.id, { bestaetigt: 1 });
+      this.sage(this.s.leitung(), `${k.name} hat Auftrag #${g.id} bestätigt.${this.hinweis() ? '' : ' Das Team fängt an.'}`, g.id);
+      this.aus.auftraege(); void this.weiter();
+      return null;
+    }
     if (aktion === 'nimm') {
+      if (!g.bestaetigt) this.s.auftragAendern(g.id, { bestaetigt: 1 });
       if (meins) return null;
       if (kinder.some(begonnen)) return 'Das Team arbeitet schon an diesem Auftrag.';
       for (const x of kinder) { this.s.laufWeg(x.id); if (x.agent_id != null) this.aus.agent(x.agent_id); }
       this.s.auftragNeu(kuerze(g.titel, 140), g.von, null, { art: 'selbst', gruppe: g.id });
       this.s.auftragStatus(g.id, 'laeuft', null);
       this.s.auftragStatus(this.s.kinder(id, 'selbst').at(-1)!.id, 'laeuft', null);
-      this.sage(this.s.leitung(), `${k.name} hat Auftrag #${g.id} ${g.von === k.name ? 'übernommen' : 'bestätigt'}.`, g.id);
+      this.sage(this.s.leitung(), `${k.name} hat Auftrag #${g.id} ${g.von === k.name || g.bestaetigt ? 'übernommen' : 'bestätigt'}.`, g.id);
     } else if (!meins) return 'Dieser Auftrag ist gerade nicht bei dir.';
     else if (aktion === 'zurueck') {
       this.s.laufWeg(meins.id);
