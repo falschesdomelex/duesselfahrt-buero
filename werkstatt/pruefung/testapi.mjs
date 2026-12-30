@@ -10,7 +10,7 @@ const PROBE = [
   'echo "NUTZER $(id -u)"', 'env | grep -i -E "key|token|secret" | sort', 'echo "NETZ $(ls /sys/class/net | tr "\\n" " ")"',
   'node -e "fetch(\'https://example.com\').then(()=>console.log(\'INTERNET OFFEN\'),()=>console.log(\'INTERNET ZU\'))"',
   'touch /werkzeug/x 2>/dev/null && echo "SYSTEM SCHREIBBAR" || echo "SYSTEM GESCHUETZT"',
-  'ls /var/run/docker.sock /etc/buero /var/lib/buero-werkstatt 2>/dev/null | wc -l | sed "s/^/FREMDES /"',
+  'ls -d /var/run/docker.sock /docker.sock /run/user /etc/buero /geheim /tor /var/lib/buero-docker 2>/dev/null | wc -l | sed "s/^/FREMDES /"',
   'npx vite build 2>&1 | tail -3',
 ].join('; ');
 

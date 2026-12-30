@@ -14,7 +14,8 @@ import { erstelleVermittler, Kasse } from './vermittler.ts';
 
 const DATEN = process.env.WERKSTATT_DATEN ?? '/var/lib/buero-werkstatt';
 const LAUF = process.env.WERKSTATT_LAUF ?? '/run/buero';
-const KEY = process.env.WERKSTATT_KEY ?? '/etc/buero/api-key';
+const GEHEIM = process.env.WERKSTATT_ENV ?? '/etc/buero/.env';
+const TOR = process.env.WERKSTATT_SOCKEL ?? path.join(LAUF, 'werkstatt.sock'); // nur diesen Socket bekommt das Portal zu sehen
 const ZIEL = process.env.WERKSTATT_ZIEL ?? 'https://api.anthropic.com';
 const NAME = process.env.WERKSTATT_NAME ?? 'buero';
 const MODELL = 'claude-opus-5-6';
@@ -29,11 +30,12 @@ const PLAETZE = { arbeit: 3, lesen: 2 }, SPEICHER = { arbeit: '1600m', lesen: '7
 const zeit = () => new Date().toISOString();
 const log = (t: string) => console.log(`${zeit()} ${t}`);
 
-for (const o of [DATEN, LAUF]) fs.mkdirSync(o, { recursive: true });
+for (const o of [DATEN, LAUF, path.dirname(TOR)]) fs.mkdirSync(o, { recursive: true });
 const kasse = new Kasse(path.join(DATEN, 'kasse.json'), LIMIT_MONAT, LIMIT_AUFTRAG);
 const archiv = new Archiv(path.join(DATEN, 'spiel.git'), path.join(DATEN, 'arbeit'));
 const sperren = new Sperren();
-const schluessel = () => { try { return fs.readFileSync(KEY, 'utf8').trim() || null; } catch { return null; } };
+// Wird jedes Mal frisch gelesen: Ein neuer Key gilt ohne Neustart und steht in keiner Umgebungsvariable.
+const schluessel = () => { try { return /^ANTHROPIC_API_KEY=["']?([^\s"']+)/m.exec(fs.readFileSync(GEHEIM, 'utf8'))?.[1] ?? null; } catch { return null; } };
 
 /** Falls doch einmal etwas Geheimes in einer Ausgabe steht, wird es unkenntlich gemacht. */
 export const maskiere = (t: string) => t
@@ -279,7 +281,6 @@ const server = http.createServer(async (req, res) => {
 const alt = (await befehl('docker', ['ps', '-aq', '--filter', `name=^/?${NAME}-auftrag-`])).split('\n').filter(Boolean);
 if (alt.length) await befehl('docker', ['rm', '-f', ...alt]).catch(() => {});
 
-const sockel = path.join(LAUF, 'werkstatt.sock');
-fs.rmSync(sockel, { force: true });
-server.listen(sockel, () => { fs.chmodSync(sockel, 0o660); log(`Werkstatt bereit. Verbrauch im Monat: ${kasse.stand().verbraucht.toFixed(2)} $ von ${LIMIT_MONAT} $. API-Key: ${schluessel() ? 'vorhanden' : 'fehlt noch'}`); });
+fs.rmSync(TOR, { force: true });
+server.listen(TOR, () => { fs.chmodSync(TOR, 0o660); log(`Werkstatt bereit. Verbrauch im Monat: ${kasse.stand().verbraucht.toFixed(2)} $ von ${LIMIT_MONAT} $. API-Key: ${schluessel() ? 'vorhanden' : 'fehlt noch'}`); });
 for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => { for (const id of laeufe.keys()) stoppe(id, 'neustart'); setTimeout(() => process.exit(0), laeufe.size ? 1500 : 0); });

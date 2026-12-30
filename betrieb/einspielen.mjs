@@ -1,7 +1,7 @@
 // Bittet die Werkstatt, den bereitgelegten Spielstand zu übernehmen. Wird von einspielen.sh aufgerufen.
 import http from 'node:http';
 
-const r = http.request({ socketPath: process.env.WERKSTATT_SOCKEL ?? '/run/buero/werkstatt.sock', path: '/einspielen', method: 'POST' }, a => {
+const r = http.request({ socketPath: process.env.WERKSTATT_SOCKEL ?? '/tor/werkstatt.sock', path: '/einspielen', method: 'POST' }, a => {
   let t = '';
   a.setEncoding('utf8').on('data', x => { t += x; }).on('end', () => {
     const d = JSON.parse(t);

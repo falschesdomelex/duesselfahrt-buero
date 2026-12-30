@@ -12,14 +12,34 @@ danach http://localhost:5400. Die Zugangsdaten der Testkonten erzeugt der erste 
 
 Für echte Agents braucht es einen eigenen Server mit Debian 13:
 
-1. `server-einrichten.sh` als root ausführen (Updates und Docker).
-2. Die Ordner `server`, `public`, `werkstatt`, `betrieb` und `package.json` nach `/opt/buero` kopieren, dazu das
-   Programm `node` nach `/opt/buero/node` sowie `package.json` und `package-lock.json` des Spiels nach `werkstatt/spiel-pakete/`.
-3. Das Spiel als bare Git-Archiv mit Branch `main` unter `/var/lib/buero-werkstatt/spiel.git` ablegen.
-4. `betrieb/einrichten.sh` ausführen. Es baut die Arbeitsumgebung und startet beide Dienste.
+1. `server-einrichten.sh` als root ausführen (Updates, SSH nur mit Schlüssel).
+2. Die Ordner `server`, `public`, `werkstatt`, `betrieb` sowie `Dockerfile`, `compose.yaml`, `.dockerignore`, `.env.beispiel` und
+   `package.json` nach `/opt/buero` kopieren, dazu `package.json` und `package-lock.json` des Spiels nach `werkstatt/spiel-pakete/`.
+3. `betrieb/einrichten.sh vorbereiten` ausführen. Es legt den Nutzer `buero-docker` an, richtet Rootless Docker ein und baut die Images.
+4. Das Spiel als bare Git-Archiv mit Branch `main` unter `/var/lib/buero-docker/werkstatt/spiel.git` ablegen (Besitzer `buero-docker`),
+   dann `betrieb/einrichten.sh`. Dasselbe Skript spielt später neue Versionen ein. `betrieb/pruefen.sh` testet alles ohne Kosten.
 5. Auf dem PC `server.beispiel.cmd` als `server.cmd` kopieren und Server, SSH-Schlüssel und Spielordner eintragen.
 
 API-Key, Zugangsdaten, Datenbank und Server-Adresse gehören nie in dieses Repository. `.gitignore` hält sie draußen.
+
+### Rootless Docker und .env
+
+Docker läuft unter `buero-docker`, einem Nutzer ohne Rechte. Bricht etwas aus einem Container aus, ist es auf dem Server nur dieser
+Nutzer, nicht root. Zwei Container laufen dauerhaft, die Agents bekommen je einen eigenen ohne Netz:
+
+| Container | Internet | API-Key | Docker |
+|---|---|---|---|
+| `buero-portal` (Webseite, Datenbank) | nein | nein | nein |
+| `buero-werkstatt` (startet Agents, zählt Kosten) | ja | ja | ja, rootless |
+| je Auftrag ein Agent | nein | nein | nein |
+
+Der API-Key steht nur in `/etc/buero/.env` auf dem Server (Rechte 600). Daten liegen in `/var/lib/buero-docker`.
+
+### root nur über Tailscale
+
+`betrieb/tailscale.sh` installiert Tailscale und erlaubt root danach nur noch aus dem privaten Netz, weiterhin nur mit SSH-Schlüssel.
+Die Schritte stehen oben im Skript. Vorher mit `passwd` ein root-Passwort setzen: Es gilt nur an der Konsole des Anbieters, über SSH
+bleiben Passwörter aus. In der Tailscale-Verwaltung beim Server „Disable key expiry“ wählen, sonst endet der Zugang nach 180 Tagen.
 
 ## Öffnen
 
@@ -61,7 +81,7 @@ Aufträge anderer brauchen einen API-Key. Sobald er eingetragen ist, übernimmt 
 ## Eigene Claude-Sitzungen zeigen
 
 `node pc/einrichten.mjs "Name=C:\Pfad\zum\Projekt"` trägt Hooks in `~/.claude/settings.json` ein und gibt einen Prüfwert aus. Auf dem
-Server erlaubt `node server/pctoken.ts <Prüfwert>` genau diesen PC (als Nutzer `buero`, mit `BUERO_DATEN`). Das Büro zeigt dann Projekt,
+Server erlaubt `node server/pctoken.ts <Prüfwert>` genau diesen PC (im Container `buero-portal`). Das Büro zeigt dann Projekt,
 Tätigkeit und Dateiname. Eingaben, Befehle und Inhalte bleiben auf dem PC, andere Ordner heißen nur „Anderes Projekt“, und
 Dateien mit Geheimnissen erscheinen als „geschützte Datei“. `node pc/einrichten.mjs entfernen` nimmt die Hooks wieder heraus.
 
@@ -113,7 +133,7 @@ eigenes mit Passwort und Einmalcode. Es gibt immer höchstens ein Konto je Rolle
 - `server/simulation.ts` Testbetrieb, `server/echt.ts` echter Betrieb über die Werkstatt
 - `werkstatt/` läuft nur auf dem Server: startet Agents in abgeschotteten Containern, hält den API-Key, zählt die Kosten.
   `anweisungen.ts` sagt den Agents, was sie tun sollen, `sperren.ts` regelt die Dateien, `pruefung/` testet alles auf dem Server
-- `betrieb/` Dienste für den Server, `einrichten.sh` richtet sie ein oder aktualisiert sie
+- `Dockerfile`, `compose.yaml` Container des Büros, `betrieb/` Skripte für den Server: `einrichten.sh` richtet alles ein oder aktualisiert es
 - `public/` Oberfläche. `buero3d.js` ist der begehbare Raum, `etage.js` der Grundriss mit den Möbeln, `laufen.js`
   Wege und Hindernisse, `automat.js` das kleine Spiel im Automaten, `bauteile3d.js` Figuren und Schreibtische. `figur.js` und `raum.js` zeichnen die flache Ansicht,
   `punkte.js` die Punktwolken und das Licht. Three.js liegt bei, Lizenz in `three.LICENSE.txt`

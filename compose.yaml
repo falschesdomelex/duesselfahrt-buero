@@ -1,0 +1,55 @@
+# Läuft mit Rootless Docker unter dem Nutzer buero-docker. Aufruf über betrieb/einrichten.sh.
+# „root“ in einem Container ist auf dem Server nur dieser Nutzer, alle anderen Nummern sind dort niemand.
+name: buero
+x-gemeinsam: &gemeinsam
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=32m,noexec,nosuid"]
+  mem_limit: 512m
+  pids_limit: 200
+  logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+
+services:
+  portal:
+    <<: *gemeinsam
+    image: buero-portal
+    build: { context: ., target: portal }
+    container_name: ${BUERO_NAME:-buero}-portal
+    user: "1001:1001"
+    environment: { PORT: "5410", BUERO_LAUSCHT: 0.0.0.0, BUERO_DATEN: /daten, BUERO_WERKSTATT: /tor/werkstatt.sock }
+    volumes: ["${BUERO_ORT:?}/portal:/daten", "${BUERO_ORT:?}/tor:/tor:ro"]
+    ports: ["127.0.0.1:${BUERO_PORT:-5410}:5410"]
+    networks: [ohne-internet]
+    depends_on: [werkstatt]
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:5410/login').then(a=>process.exit(a.ok?0:1),()=>process.exit(1))"], interval: 30s, timeout: 5s, start_period: 10s }
+
+  werkstatt:
+    <<: *gemeinsam
+    image: buero-werkstatt
+    build: { context: ., target: werkstatt }
+    container_name: ${BUERO_NAME:-buero}-werkstatt
+    user: "0:1001"
+    # Nur für die Ordner der Agents, die dem Nutzer 1000 gehören.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    stop_grace_period: 10s
+    environment:
+      WERKSTATT_NAME: ${BUERO_NAME:-buero}
+      WERKSTATT_DATEN: ${BUERO_ORT:?}/werkstatt
+      WERKSTATT_LAUF: ${BUERO_ORT:?}/lauf
+      WERKSTATT_SOCKEL: /tor/werkstatt.sock
+      WERKSTATT_ENV: /geheim/.env
+      DOCKER_HOST: unix:///docker.sock
+    volumes:
+      # Gleicher Pfad innen und außen, denn Docker sucht die Ordner der Agents auf dem Server.
+      - "${BUERO_ORT:?}/werkstatt:${BUERO_ORT:?}/werkstatt"
+      - "${BUERO_ORT:?}/lauf:${BUERO_ORT:?}/lauf"
+      - "${BUERO_ORT:?}/tor:/tor"
+      - "${BUERO_GEHEIM:-/etc/buero}:/geheim:ro"
+      - "${XDG_RUNTIME_DIR:?}/docker.sock:/docker.sock"
+
+networks:
+  ohne-internet:
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }

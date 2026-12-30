@@ -1,0 +1,9 @@
+# Nur was die beiden Container brauchen. Alles andere kommt gar nicht erst in ein Image.
+*
+!server
+!public
+!package.json
+!werkstatt/*.ts
+!werkstatt/pruefung
+!betrieb/einspielen.mjs
+**/.env*

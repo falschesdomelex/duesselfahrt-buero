@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Richtet den frischen Debian-Server ein: Updates, Uhrzeit, SSH nur mit Schlüssel, Docker.
+# Richtet den frischen Debian-Server ein: Updates, Uhrzeit, SSH nur mit Schlüssel.
+# Danach richtet betrieb/einrichten.sh Rootless Docker und das Büro ein.
 # Kann mehrfach laufen. Enthält keine Geheimnisse.
 set -euo pipefail
 
@@ -15,7 +16,7 @@ export DEBIAN_FRONTEND=noninteractive
 echo "== Updates"
 apt-get update -q
 apt-get -y -q -o Dpkg::Options::=--force-confold upgrade
-apt-get -y -q install docker.io git unattended-upgrades systemd-timesyncd
+apt-get -y -q install git curl unattended-upgrades systemd-timesyncd
 
 echo "== Automatische Sicherheitsupdates"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
@@ -33,11 +34,10 @@ EOF
 sshd -t
 systemctl reload ssh
 
-systemctl enable --now docker systemd-timesyncd >/dev/null
+systemctl enable --now systemd-timesyncd >/dev/null
 
 echo "== Ergebnis"
 echo "System:  $PRETTY_NAME, $(nproc) Kerne, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-echo "Docker:  $(docker --version)"
 echo "Uhrzeit: synchron=$(timedatectl show -p NTPSynchronized --value)"
 sshd -T | grep -E '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '
 [ ! -e /var/run/reboot-required ] || echo "Neustart nötig, damit alle Updates aktiv sind."

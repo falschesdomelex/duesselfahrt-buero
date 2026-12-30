@@ -14,6 +14,7 @@ const datenOrdner = process.env.BUERO_DATEN ?? path.join(wurzel, 'daten');
 const port = Number(process.env.PORT ?? 5400);
 const NAMEN = { inhaber: process.env.BUERO_INHABER ?? 'Inhaber', partner: process.env.BUERO_PARTNER ?? 'Partner' };
 const host = process.env.BUERO_HOST; // gesetzt = öffentlich hinter HTTPS
+const lauscht = process.env.BUERO_LAUSCHT ?? '127.0.0.1'; // Im Container 0.0.0.0, nach außen gibt Docker den Port nur an localhost weiter
 const werkstatt = process.env.BUERO_WERKSTATT; // Socket der Werkstatt, gesetzt = echte Agents
 fs.mkdirSync(datenOrdner, { recursive: true });
 
@@ -49,7 +50,7 @@ app.server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} ist belegt. Vermutlich läuft das Büro schon: http://localhost:${port}` : e);
   process.exit(1);
 });
-app.server.listen(port,'127.0.0.1', () => {
+app.server.listen(port, lauscht, () => {
   console.log(`Büro läuft: http://localhost:${port}`);
   if (!host) console.log(`Testzugang: ${path.join(datenOrdner, 'testzugang.txt')}`);
 });

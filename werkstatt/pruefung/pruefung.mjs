@@ -1,4 +1,4 @@
-// Prüft die echte Werkstatt samt Containern auf dem Server, mit nachgestellter API. Aufruf als root: node pruefung.mjs
+// Prüft die echte Werkstatt samt Containern auf dem Server, mit nachgestellter API. Aufruf: betrieb/pruefen.sh
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,13 +6,13 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { testApi, anfragen } from './testapi.mjs';
 
-const T = fs.mkdtempSync('/tmp/buero-pruefung-');
+const T = fs.mkdtempSync(`${process.env.PRUEFUNG_ORT ?? '/tmp'}/buero-pruefung-`);
 const api = testApi();
 await new Promise(f => api.listen(0, '127.0.0.1', f));
-execFileSync('git', ['clone', '-q', '--bare', '/var/lib/buero-werkstatt/spiel.git', `${T}/daten/spiel.git`]);
-fs.writeFileSync(`${T}/key`, 'test-kein-echter-key\n');
+execFileSync('git', ['clone', '-q', '--bare', process.env.PRUEFUNG_ARCHIV ?? '/var/lib/buero-werkstatt/spiel.git', `${T}/daten/spiel.git`]);
+fs.writeFileSync(`${T}/key`, '# Probe\nANTHROPIC_API_KEY=test-kein-echter-key\n');
 const w = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'werkstatt.ts')], {
-  env: { ...process.env, WERKSTATT_DATEN: `${T}/daten`, WERKSTATT_LAUF: `${T}/lauf`, WERKSTATT_KEY: `${T}/key`, WERKSTATT_ZIEL: `http://127.0.0.1:${api.address().port}`, WERKSTATT_NAME: 'pruefung' }, stdio: 'inherit',
+  env: { ...process.env, WERKSTATT_DATEN: `${T}/daten`, WERKSTATT_LAUF: `${T}/lauf`, WERKSTATT_ENV: `${T}/key`, WERKSTATT_SOCKEL: `${T}/lauf/werkstatt.sock`, WERKSTATT_ZIEL: `http://127.0.0.1:${api.address().port}`, WERKSTATT_NAME: 'pruefung' }, stdio: 'inherit',
 });
 const sock = `${T}/lauf/werkstatt.sock`;
 const ruf = (methode, weg, d) => new Promise((f, n) => {
