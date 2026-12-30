@@ -1,7 +1,7 @@
 // Testbetrieb der Stufe 1: spielt Arbeit vor, ohne KI und ohne echte Dateien anzufassen.
 // Im echten Betrieb übernimmt echt.ts; die Schnittstelle zum Büro ist dieselbe.
 import { zufallsAussehen, zufallsName, type Zufall } from './aussehen.ts';
-import type { Agent, Auftrag, DiffZeile, Konto, Nachricht, Speicher } from './speicher.ts';
+import { kalendertag, type Agent, type Auftrag, type DiffZeile, type Konto, type Nachricht, type Speicher } from './speicher.ts';
 
 interface Vorlage { titel: string; datei: string; schritte: string[]; diff: DiffZeile[] }
 
@@ -49,6 +49,7 @@ export interface Ausgang {
   agent(id: number): void; nachricht(n: Nachricht): void; verlauf(v: object): void; kosten(): void;
   notaus(aktiv: boolean): void; betrieb(): void; auftraege(): void;
 }
+export type Selbst = 'nimm' | 'zurueck' | 'fertig';
 /** Was das Portal vom Betrieb braucht, egal ob Testbetrieb oder echte Agents. */
 export interface Betrieb {
   readonly test: boolean;
@@ -57,6 +58,8 @@ export interface Betrieb {
   hinweis(): string; beenden(): void; notaus(aktiv: boolean): Promise<void>; abbrechen(agentId: number, k: Konto): Promise<void>;
   auftragAbbrechen(id: number, k: Konto): Promise<string | null>;
   freigeben(auftrag: Auftrag, k: Konto, ja: boolean): Promise<string | null>;
+  /** Der Inhaber übernimmt einen Auftrag selbst. Rückgabe: warum es nicht geht. */
+  selbst(id: number, k: Konto, aktion: Selbst, bericht?: string): string | null;
 }
 
 /** Sucht nach Stichworten im Auftrag die passende Rolle und darin die Person mit der wenigsten Arbeit. */
@@ -91,6 +94,7 @@ export class Simulation implements Betrieb {
   async abbrechen() {}
   async auftragAbbrechen() { return 'Im Testbetrieb gibt es nichts abzubrechen.'; }
   async freigeben() { return 'Im Testbetrieb gibt es nichts zu übernehmen.'; }
+  selbst() { return 'Im Testbetrieb erledigt das Beispielteam alle Aufträge.'; }
 
   begruessen(a: Agent, k: Konto) {
     this.notiz(a, 'info', `Von ${k.name} eingestellt`);
@@ -165,8 +169,9 @@ export class Simulation implements Betrieb {
 
   private arbeiten(a: Agent, jetzt: number) {
     // Beispielwert: beginnt vor dem Limit von vorn. Die echte Sperre kommt mit dem Vermittlungsdienst.
-    const kosten = Number(this.s.wert('kosten', '0')) + 0.004 + this.z() * 0.02;
+    const dazu = 0.004 + this.z() * 0.02, kosten = Number(this.s.wert('kosten', '0')) + dazu;
     this.s.wertSetzen('kosten', (kosten < Number(this.s.wert('limit', '20')) ? kosten : 3.42).toFixed(4));
+    this.s.buche({ lauf: a.auftrag_id, gruppe: a.auftrag_id, agent: a.id, von: this.s.auftrag(a.auftrag_id)?.von ?? '', betrag: dazu });
     this.aus.kosten();
     if (a.schritt_nr >= 1 && a.schritt_nr < a.schritte.length - 1 && this.z() < 0.05) {
       const grund = this.wahl(FEHLERTEXTE);
@@ -234,6 +239,11 @@ export function testdaten(s: Speicher, z: Zufall = Math.random) {
   s.auftragStatus(f.auftrag_id!, 'fertig', f.id);
   s.agentAendern(beginne(team[7], 2, 1).id, { status: 'fehler', hinweis: FEHLERTEXTE[0] });
   s.agentAendern(l.id, { status: 'arbeitet', hinweis: 'Hilft bei einem Problem' });
+  // Beispielkosten für die Anzeige: vier Wochen, in diesem Monat zusammen 3,42 $.
+  const namen = s.konten().map(k => k.name), heute = Date.now(), reihe = Array.from({ length: 28 }, (_, i) => ({ zeit: heute - i * 86400_000, betrag: z() < 0.25 ? 0 : 0.05 + z() * 0.3 }));
+  const monat = kalendertag(heute).slice(0, 7), dieser = reihe.filter(x => kalendertag(x.zeit).startsWith(monat)), summe = dieser.reduce((n, x) => n + x.betrag, 0) || 1;
+  for (const x of dieser) x.betrag *= 3.42 / summe;
+  reihe.forEach((x, i) => { const a = team[i % team.length]; if (x.betrag) s.buche({ ...x, lauf: a.auftrag_id, gruppe: s.agent(a.id)!.auftrag_id, agent: a.id, von: namen[i % 3 ? 0 : 1] ?? voll(l) }); });
   s.wertSetzen('kosten', '3.42');
   s.wertSetzen('limit', '20');
   s.nachrichtNeu({ von_typ: 'agent', von_id: l.id, von_name: voll(l), an_id: null, an_name: '', auftrag_id: null, text: 'Guten Morgen! Das Team ist eingerichtet. Das hier ist der Testbetrieb: Alle Aufgaben, Änderungen und Kosten sind Beispiele.' });

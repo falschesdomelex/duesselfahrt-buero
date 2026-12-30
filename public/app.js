@@ -43,6 +43,84 @@ async function anfrage(weg, methode = 'GET', daten) {
 }
 const versuche = async tun => { try { return await tun(); } catch (e) { melde(e.message); } };
 
+// ---------------------------------------------------------------- Das Büro in 3D
+let szene = null, blick = null;
+const in3d = () => document.body.dataset.bild === '3d';
+/** Sagt der 3D-Ansicht, was gerade los ist. Mehrere Änderungen kurz nacheinander werden zusammengefasst. */
+let bestellt = false;
+/** Mehrere Claude-Sitzungen am selben Projekt stehen als eine da: die neueste, dazu wie viele es noch gibt. */
+function sitzungsgruppen() {
+  const g = new Map();
+  for (const x of z.sitzungen) {
+    const k = `${x.projekt}|${x.auftrag ?? ''}|${x.aktiv}`, d = g.get(k);
+    if (!d) g.set(k, { ...x, mehr: 0 }); else { const mehr = d.mehr + 1; g.set(k, x.zeit > d.zeit ? { ...x, mehr } : { ...d, mehr }); }
+  }
+  return [...g.values()];
+}
+const mehrText = x => (x.mehr ? `und ${x.mehr} weitere ${x.mehr === 1 ? 'Sitzung' : 'Sitzungen'}` : '');
+function zeige3d() {
+  if (!szene || bestellt) return;
+  bestellt = true;
+  queueMicrotask(() => {
+    bestellt = false;
+    const alle = z.auftraege.flatMap(g => g.aufgaben), sitzungen = sitzungsgruppen().map(x => ({ ...x, zusatz: x.auftrag ? `Auftrag #${x.auftrag}` : mehrText(x) }));
+    szene.stand({
+      notaus: z.notaus, auswahl: blick,
+      personen: [
+        ...z.chefs.map(c => {
+          const s = c.rolle === 'inhaber' ? sitzungen : [], n = s.filter(x => x.aktiv).reduce((m, x) => m + 1 + x.mehr, 0);
+          return { key: `c${c.id}`, art: 'chef', rolle: c.rolle, aussehen: c.aussehen, name: c.name, titel: c.rolle === 'inhaber' ? 'Inhaber' : 'Partner', sitzungen: s,
+            status: n ? 'arbeitet' : c.online ? 'da' : 'aus', zeile: n ? (n === 1 ? `Claude arbeitet an ${s.find(x => x.aktiv).projekt}` : `${n} Claude-Sitzungen arbeiten`) : c.online ? (c.id === z.ich.id ? 'Du bist im Büro' : 'Gerade im Büro') : 'Nicht im Büro' };
+        }),
+        ...[...agents.values()].map(a => ({ key: `a${a.id}`, art: a.leitung ? 'leitung' : 'agent', rolle: a.rolle, aussehen: a.aussehen, status: a.status, name: voll(a), titel: a.rolle, zeile: aufgabenzeile(a) })),
+      ],
+      karten: [z.auftraege.filter(g => g.aktiv && !g.aufgaben.length).length + alle.filter(x => x.status === 'offen').length, alle.filter(x => x.status === 'laeuft').length + z.auftraege.filter(g => g.selbst && g.aktiv).length, alle.filter(x => x.status === 'fertig').length],
+    });
+  });
+}
+function klick3d(key) {
+  if (key === 'neu') return einstellen();
+  const nochmal = key && key === blick;
+  if (key?.startsWith('a')) {
+    // Auf dem Handy erst hinfahren, beim zweiten Tippen die Einzelheiten zeigen.
+    if (nochmal && innerWidth <= 860) { document.body.dataset.ansicht = 'seite'; ansichtKnoepfe(); return; }
+    if (nochmal) return zurueck3d();
+    return waehle(Number(key.slice(1)));
+  }
+  if (!key || nochmal) return blick ? zurueck3d() : undefined;
+  blick = key; szene.uebersicht(key); zeige3d(); zeigeWerkzeuge();
+  // Im Chefbüro interessieren die eigenen Claude-Sitzungen, sie stehen in der Einsicht des Teamleiters.
+  if (z.sitzungen.length && z.chefs.some(c => c.rolle === 'inhaber' && key === `c${c.id}`)) { gewaehlt = null; zeigeKopf(); zeigeReiter('einsicht'); }
+}
+function zurueck3d() { blick = null; if (gewaehlt != null) waehle(null); else { szene?.uebersicht(null); zeige3d(); } zeigeWerkzeuge(); }
+function zeigeWerkzeuge() {
+  const ich = blick === `c${z.ich.id}`;
+  $('w-zurueck').hidden = !blick; $('w-figur').hidden = !ich;
+}
+async function ansicht(art) {
+  if (art === '3d' && !szene) {
+    try {
+      await document.fonts.load('700 20px Overpass').catch(() => {});
+      const { Buero3D } = await import('./buero3d.js');
+      szene = new Buero3D($('raum3d'), { waehle: klick3d, ruhig });
+    } catch (e) { console.warn('3D ist hier nicht möglich:', e); art = '2d'; $('w-3d').hidden = true; }
+  }
+  document.body.dataset.bild = art;
+  (art === '3d' ? $('stand3d') : document.querySelector('.flur > div')).prepend($('tafel'));
+  feld.pause = art === '3d';
+  if (art === '3d') { zeige3d(); await null; szene.starte(); } else szene?.halte();
+}
+const merkeAnsicht = art => { try { localStorage.setItem('buero-ansicht', art); } catch { /* ohne Speicher gilt die Wahl bis zum Neuladen */ } ansicht(art); };
+$('w-2d').addEventListener('click', () => merkeAnsicht('2d'));
+$('w-3d').addEventListener('click', () => merkeAnsicht('3d'));
+$('w-nah').addEventListener('click', () => szene.naeher(0.8));
+$('w-fern').addEventListener('click', () => szene.naeher(1.25));
+$('w-zurueck').addEventListener('click', () => zurueck3d());
+$('w-ganz').addEventListener('click', () => szene.uebersicht(blick));
+$('w-figur').addEventListener('click', () => aussehenDialog({ chef: z.chefs.find(c => c.id === z.ich.id) }));
+document.addEventListener('visibilitychange', () => { if (szene && in3d()) document.hidden ? szene.halte() : szene.starte(); });
+const einstellen = () => versuche(async () => aussehenDialog({ neu: { ...await anfrage('/api/vorschlag', 'POST', {}), rolle: '' } }));
+
 // ---------------------------------------------------------------- Räume
 function aufgabenzeile(a) {
   if (a.hinweis && (a.status !== 'arbeitet' || !a.auftrag)) return a.hinweis;
@@ -76,6 +154,7 @@ function zeigeAgent(a) {
   raum.querySelector('.aufgabe').textContent = aufgabenzeile(a);
   raum.setAttribute('aria-label', `${voll(a)}, ${a.rolle}, ${STATUS[a.status]}: ${aufgabenzeile(a)}`);
   raum.classList.toggle('gewaehlt', a.id === auswahl()?.id);
+  zeige3d();
 }
 
 function zeigeChefs() {
@@ -87,6 +166,7 @@ function zeigeChefs() {
       el('span', { class: 'schild' }, el('b', {}, c.name), c.name.toLowerCase() !== c.rolle && el('i', { class: 'rolle' }, c.rolle === 'inhaber' ? 'Inhaber' : 'Partner'),
         el('span', { class: 'aufgabe' }, c.online ? (ich ? 'Du bist im Büro' : 'Gerade im Büro') : 'Nicht im Büro')));
   }));
+  zeige3d();
 }
 
 function zeigeTafel() {
@@ -190,21 +270,37 @@ function zeigeKopf() {
 }
 const dollar = n => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 const diffBild = zeilen => el('pre', { class: 'diff' }, zeilen.map(([art, t]) => el('span', { class: { '+': 'plus', '-': 'minus', '@': 'dateikopf' }[art] ?? '' }, art === '@' ? `${t}\n` : `${art} ${t}\n`)));
+/** Der Inhaber erledigt einen Auftrag in seiner eigenen Claude-Sitzung: nehmen, Text mitnehmen, Ergebnis berichten. */
+const kopiere = async (text, meldung) => { try { await navigator.clipboard.writeText(text); melde(meldung); } catch { oeffne(el('div', {}, el('h2', {}, 'Bitte kopieren'), el('textarea', { rows: 9, readonly: true, class: 'breit' }, text), el('div', { class: 'aktionen' }, schliessen()))); } };
+const auftragstext = g => `Büro-Auftrag #${g.id} von ${g.von}:\n\n${g.titel}\n\nBitte setz das im Spiel um, probiere es aus und fass am Ende kurz zusammen, was sich geändert hat.`;
+const mitnehmen = g => kopiere(auftragstext(g), 'Kopiert. Füge den Text jetzt in eine Claude-Sitzung im Spielordner ein.');
+const selbst = (g, aktion, bericht) => anfrage(`/api/auftraege/${g.id}/selbst`, 'POST', { aktion, bericht });
+const berichtDialog = g => {
+  const text = el('textarea', { rows: 5, maxlength: 2000, required: true, class: 'breit', placeholder: 'Zum Beispiel: Die Hupe ist lauter und klingt tiefer.' });
+  oeffne(el('form', { onsubmit: e => { e.preventDefault(); versuche(async () => { await selbst(g, 'fertig', text.value); $('dialog').close(); }); } }, el('h2', {}, `Auftrag #${g.id} ist erledigt`),
+    el('label', { class: 'feld' }, 'Was hat sich geändert? Der Bericht erscheint im Team-Chat.', text), el('div', { class: 'aktionen' }, schliessen('Zurück'), el('button', { class: 'knopf haupt', type: 'submit' }, 'Melden'))));
+};
+const schliessen = (name = 'Schließen') => el('button', { class: 'knopf leise', type: 'button', onclick: () => $('dialog').close() }, name);
 /** Aufträge mit ihren Teilaufgaben: wer macht was, worauf wird gewartet, was ist fertig. */
 function auftragsBild(g) {
   const fertig = g.aufgaben.filter(x => x.status === 'fertig').length;
   const linie = faden(`Fortschritt von Auftrag ${g.id}`);
-  linie.stelle(!g.aktiv ? 100 : g.aufgaben.length ? Math.min(94, 12 + 76 * fertig / g.aufgaben.length) : 5);
+  const meins = z.ich.rolle === 'inhaber';
+  linie.stelle(!g.aktiv ? 100 : g.selbst ? 50 : g.aufgaben.length ? Math.min(94, 12 + 76 * fertig / g.aufgaben.length) : 5);
   return el('li', { class: g.aktiv ? 'auftrag laeuft' : 'auftrag', 'data-stand': g.freigabe || g.status },
     el('p', { class: 'kopfzeile' }, el('b', {}, `#${g.id}`), el('span', {}, g.titel)),
     el('p', { class: 'von' }, `${g.stand}. Von ${g.von}${g.kosten ? `, bisher ${dollar(g.kosten)}` : ''}`),
     g.aktiv && linie,
+    g.bericht && el('p', { class: 'bericht' }, g.bericht),
     g.aufgaben.length > 0 && el('ul', { class: 'aufgaben' }, g.aufgaben.map(x => {
       const wer = agents.get(x.agent);
       return el('li', { 'data-status': x.status }, el('span', { class: 'punkt', 'aria-hidden': 'true' }),
         el('span', {}, x.titel, el('small', {}, [wer ? voll(wer) : 'Nicht zugeteilt', { offen: x.warum.replace(/^Wartet/, 'wartet') || 'als Nächstes', laeuft: 'arbeitet daran', fertig: 'fertig', fehler: 'nicht fertig geworden' }[x.status]].join(', '))));
     })),
     el('div', { class: 'aktionen' },
+      meins && g.frei && el('button', { class: z.hinweis ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => versuche(async () => { await selbst(g, 'nimm'); await mitnehmen(g); }) }, 'Selbst bearbeiten'),
+      meins && g.selbst && [el('button', { class: 'knopf haupt', type: 'button', onclick: () => berichtDialog(g) }, 'Erledigt melden'), el('button', { class: 'knopf', type: 'button', onclick: () => mitnehmen(g) }, 'Text kopieren'),
+        el('button', { class: 'knopf leise', type: 'button', onclick: () => versuche(() => selbst(g, 'zurueck')) }, 'Ans Team zurück')],
       g.ergebnis && el('button', { class: g.freigabe === 'offen' ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => ergebnisDialog(g.id) }, 'Ergebnis ansehen'),
       g.aktiv && el('button', { class: 'knopf leise', type: 'button', onclick: () => frage(`Auftrag #${g.id} abbrechen?`, 'Alle Aufgaben dazu werden beendet. Vom bisherigen Ergebnis wird nichts übernommen.', 'Auftrag abbrechen', () => anfrage(`/api/auftraege/${g.id}/abbruch`, 'POST', {})) }, 'Abbrechen')));
 }
@@ -230,7 +326,11 @@ const ergebnisDialog = id => versuche(async () => {
 function zeigeEinsicht() {
   const a = auswahl(), ziel = $('einsicht'), oben = ziel.scrollTop;
   if (a.leitung) {
-    ziel.replaceChildren(...[z.auftraege.length > 0 && el('section', {}, el('h3', {}, 'Aufträge'), el('ul', { class: 'auftraege' }, z.auftraege.map(auftragsBild))),
+    const offene = z.auftraege.filter(g => g.aktiv || g.freigabe === 'offen'), alte = z.auftraege.filter(g => !offene.includes(g));
+    ziel.replaceChildren(...[offene.length > 0 && el('section', {}, el('h3', {}, 'Aufträge'), el('ul', { class: 'auftraege' }, offene.map(auftragsBild))),
+    z.sitzungen.length > 0 && el('section', {}, el('h3', {}, `Claude-Sitzungen von ${z.chefs.find(c => c.rolle === 'inhaber').name}`), el('ul', { class: 'sitzungen' }, sitzungsgruppen().map(x =>
+      el('li', { 'data-aktiv': String(x.aktiv) }, el('span', { class: 'punkt', 'aria-hidden': 'true' }), el('span', {}, el('b', {}, x.projekt), x.auftrag && ` für Auftrag #${x.auftrag}`, el('small', {}, x.tut), x.datei && el('code', {}, x.datei), x.mehr > 0 && el('small', {}, mehrText(x))))))),
+    alte.length > 0 && el('section', {}, el('h3', {}, 'Abgeschlossene Aufträge'), el('ul', { class: 'auftraege' }, alte.map(auftragsBild))),
     el('h3', {}, 'Wer macht gerade was?'), el('ul', { class: 'uebersicht' }, [...agents.values()].filter(x => !x.leitung).map(x =>
       el('li', {}, el('button', { type: 'button', 'data-status': x.status, onclick: () => waehle(x.id) },
         el('span', { class: 'rund klein', svg: kopfbild(x.aussehen) }),
@@ -277,7 +377,9 @@ async function waehle(id) {
   $('an').value = auswahl().id;
   zeigeKopf();
   zeigeReiter(id == null ? 'chat' : 'einsicht');
-  if (id != null) document.body.dataset.ansicht = 'seite', ansichtKnoepfe();
+  if (id != null && !in3d()) document.body.dataset.ansicht = 'seite', ansichtKnoepfe();
+  blick = id == null ? null : `a${id}`;
+  szene?.uebersicht(blick); zeige3d();
   const a = auswahl();
   if (!a.leitung) {
     const v = await versuche(() => anfrage(`/api/agents/${a.id}/verlauf`));
@@ -369,7 +471,7 @@ function aussehenDialog({ agent, chef, neu }) {
     e.preventDefault();
     versuche(async () => {
       const daten = { vorname: vor.value, nachname: nach.value, rolle: rolle.value, aussehen };
-      if (neu) { const { id } = await anfrage('/api/agents', 'POST', { ...daten, herkunft: herkunftId }); $('dialog').close(); setTimeout(() => raeume.get(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200); return; }
+      if (neu) { const { id } = await anfrage('/api/agents', 'POST', { ...daten, herkunft: herkunftId }); $('dialog').close(); setTimeout(() => { if (in3d()) waehle(id); else raeume.get(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 300); return; }
       if (chef) await anfrage('/api/ich', 'PATCH', { aussehen });
       else await anfrage(`/api/agents/${agent.id}`, 'PATCH', agent.leitung ? { vorname: vor.value, nachname: nach.value, aussehen } : daten);
       $('dialog').close();
@@ -400,7 +502,44 @@ const entfernenDialog = a => frage(`${voll(a)} entfernen?`, 'Das Büro wird ger�
 function oeffne(inhalt) { $('dialog').replaceChildren(inhalt); $('dialog').showModal(); }
 $('dialog').addEventListener('click', e => { if (e.target === $('dialog')) $('dialog').close(); });
 
+// ---------------------------------------------------------------- Kosten und Konto
+const tagname = (tag, lang) => new Date(`${tag}T12:00`).toLocaleDateString('de-DE', lang ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'numeric' });
+const rangliste = (titel, zeilen, name) => { const max = Math.max(...zeilen.map(x => x.betrag));
+  return zeilen.length > 0 && el('section', { class: 'rang' }, el('h3', {}, titel), el('ul', {}, zeilen.map(x => { const b = el('i'); b.style.setProperty('--b', `${Math.max(1, x.betrag / max * 100)}%`); return el('li', {}, el('span', {}, name(x)), el('strong', {}, dollar(x.betrag)), b); }))); };
+const kostenDialog = () => versuche(async () => {
+  const b = await anfrage('/api/kosten'), { verbraucht, limit } = z.kosten, max = Math.max(...b.tage.map(t => t.betrag)), summe = b.tage.reduce((n, t) => n + t.betrag, 0);
+  const ablesen = el('p', { class: 'ablesen', 'aria-live': 'polite' }), ruhe = () => ablesen.replaceChildren(`Letzte 30 Tage: ${dollar(summe)}`);
+  const saeulen = b.tage.map(t => { const e = el('button', { type: 'button', 'aria-label': `${tagname(t.tag, true)}: ${dollar(t.betrag)}` }, el('i')), an = () => ablesen.replaceChildren(el('strong', {}, dollar(t.betrag)), ` am ${tagname(t.tag, true)}`);
+    e.style.setProperty('--h', `${max ? t.betrag / max * 100 : 0}%`); e.addEventListener('pointerenter', an); e.addEventListener('focus', an); e.addEventListener('pointerleave', ruhe); e.addEventListener('blur', ruhe); return e; });
+  ruhe();
+  oeffne(el('div', { class: 'kostenblatt' }, el('h2', {}, 'Kosten'),
+    el('p', { class: 'grosszahl' }, el('strong', {}, dollar(verbraucht)), ` von ${dollar(limit)} in diesem Monat`),
+    el('p', { class: 'von' }, verbraucht >= limit ? 'Das Limit ist erreicht. Aufträge warten bis zum nächsten Monat.' : `Noch ${dollar(limit - verbraucht)}, danach warten Aufträge bis zum nächsten Monat.${z.testbetrieb ? ' Die Beträge sind Beispiele.' : ''}`),
+    max > 0 ? [el('figure', {}, ablesen, el('div', { class: 'saeulen' }, saeulen), el('figcaption', {}, el('span', {}, tagname(b.tage[0].tag)), el('span', {}, 'Heute'))),
+      el('div', { class: 'raenge' }, rangliste('Nach Auftraggeber', b.personen, x => x.name), rangliste('Nach Agent', b.agents, x => x.name), rangliste('Teuerste Aufträge', b.auftraege, x => `#${x.id} ${x.titel}`))]
+      : el('p', { class: 'leer' }, 'Bisher sind keine Kosten angefallen. Was ihr selbst in eigenen Claude-Sitzungen erledigt, zählt hier nicht mit.'),
+    el('div', { class: 'aktionen' }, schliessen())));
+});
+$('kosten').addEventListener('click', kostenDialog);
+
+function kontoDialog() {
+  const alt = el('input', { type: 'password', autocomplete: 'current-password', required: true }), neu = el('input', { type: 'password', autocomplete: 'new-password', minlength: 10, required: true }), partner = z.chefs.find(c => c.rolle === 'partner');
+  const einladung = el('div', { class: 'einladung' });
+  oeffne(el('div', { class: 'konto' }, el('h2', {}, 'Dein Konto'), el('p', { class: 'von' }, `${z.ich.name}, ${z.ich.rolle === 'inhaber' ? 'Inhaber' : 'Partner'}. Anmeldename: ${z.ich.login}`),
+    el('form', { onsubmit: e => { e.preventDefault(); versuche(async () => { await anfrage('/api/passwort', 'POST', { alt: alt.value, neu: neu.value }); $('dialog').close(); melde('Passwort geändert. Andere Geräte sind abgemeldet.'); }); } },
+      el('h3', {}, 'Passwort ändern'), el('div', { class: 'felder' }, el('label', { class: 'feld' }, 'Bisheriges Passwort', alt), el('label', { class: 'feld' }, 'Neues Passwort (mindestens 10 Zeichen)', neu)), el('button', { class: 'knopf', type: 'submit' }, 'Passwort speichern')),
+    z.ich.rolle === 'inhaber' && el('section', {}, el('h3', {}, `${partner?.name ?? 'Partner'} einladen`), el('p', { class: 'von' }, 'Der Code gilt einmal und sieben Tage. Damit setzt dein Partner sein eigenes Passwort, das bisherige gilt dann nicht mehr.'), einladung,
+      el('button', { class: 'knopf', type: 'button', onclick: () => versuche(async () => { const { code } = await anfrage('/api/einladung', 'POST', {}); einladung.replaceChildren(el('code', {}, code), el('button', { class: 'knopf', type: 'button', onclick: () => kopiere(code, 'Code kopiert.') }, 'Kopieren')); }) }, 'Einladungscode erstellen')),
+    el('div', { class: 'aktionen' }, el('button', { class: 'knopf', type: 'button', onclick: () => abmelden() }, 'Abmelden'), schliessen())));
+}
+$('konto').addEventListener('click', kontoDialog);
+
 // ---------------------------------------------------------------- Leiste
+/** Im Tab-Titel steht, wie viele Aufträge auf den Inhaber warten. */
+function zeigeTitel() {
+  const n = z.ich.rolle === 'inhaber' ? z.auftraege.filter(g => g.freigabe === 'offen' || (z.hinweis && g.frei)).length : 0;
+  document.title = n ? `(${n}) Unser Büro` : 'Unser Büro';
+}
 const kosten = {};
 function zeigeKosten() {
   if (!kosten.linie) $('kosten').append(kosten.text = el('span'), kosten.linie = faden('Monatsverbrauch'));
@@ -411,6 +550,7 @@ function zeigeBetrieb() {
   $('testhinweis').hidden = !z.testbetrieb;
   $('hinweis').hidden = !z.hinweis;
   $('hinweis').textContent = z.hinweis;
+  zeigeTitel();
 }
 function zeigeNotaus(von) {
   document.body.classList.toggle('gestoppt', z.notaus);
@@ -421,7 +561,8 @@ function zeigeNotaus(von) {
   zeigeKopf();
 }
 $('notaus').addEventListener('click', () => versuche(() => anfrage('/api/notaus', 'POST', { aktiv: !z.notaus })));
-$('abmelden').addEventListener('click', () => versuche(async () => { await anfrage('/api/logout', 'POST', {}); location.replace('/login'); }));
+const abmelden = () => versuche(async () => { await anfrage('/api/logout', 'POST', {}); location.replace('/login'); });
+$('abmelden').addEventListener('click', abmelden);
 $('r-chat').addEventListener('click', () => zeigeReiter('chat'));
 $('r-einsicht').addEventListener('click', () => zeigeReiter('einsicht'));
 const ansichtKnoepfe = () => document.querySelectorAll('.unten button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ziel === document.body.dataset.ansicht)));
@@ -434,14 +575,14 @@ async function lade() {
   agents = new Map(z.agents.map(a => [a.id, a]));
   raeume.clear();
   $('leitung').replaceChildren();
-  $('team').replaceChildren(el('button', { class: 'raum frei', id: 'neu', type: 'button', onclick: () => versuche(async () => aussehenDialog({ neu: { ...await anfrage('/api/vorschlag', 'POST', {}), rolle: '' } })) },
+  $('team').replaceChildren(el('button', { class: 'raum frei', id: 'neu', type: 'button', onclick: einstellen },
     el('span', { class: 'pluszeichen', 'aria-hidden': 'true' }, '+'), el('b', {}, 'Agent einstellen')));
   zeigeChefs();
   z.agents.forEach(zeigeAgent);
   zeigeTafel(); zeigeEmpfaenger(); zeigeKosten(); zeigeBetrieb(); zeigeNotaus();
   $('nachrichten').replaceChildren();
   z.nachrichten.forEach(n => neueNachricht(n));
-  zeigeReiter(reiter);
+  zeigeReiter(reiter); zeige3d();
 }
 
 function verbinde() {
@@ -464,18 +605,19 @@ function verbinde() {
   auf('agent_weg', ({ id }) => {
     agents.delete(id); raeume.get(id)?.remove(); raeume.delete(id);
     if (gewaehlt === id) waehle(null);
-    zeigeEmpfaenger(); zeigeTafel();
+    zeigeEmpfaenger(); zeigeTafel(); zeige3d();
   });
   auf('verlauf', v => { if (v.agent_id === auswahl().id) { verlauf = [v, ...verlauf].slice(0, 40); if (reiter === 'einsicht') zeigeEinsicht(); } });
-  auf('nachricht', n => neueNachricht(n, true));
+  auf('nachricht', n => { neueNachricht(n, true); const k = `${n.von_typ === 'konto' ? 'c' : 'a'}${n.von_id}`, l = leitung(); if (n.an_id != null) szene?.puls(k, `a${n.an_id}`); else if (n.von_id !== l.id) szene?.puls(k, `a${l.id}`); });
   auf('chefs', c => { z.chefs = c; zeigeChefs(); });
   auf('betrieb', b => { z.hinweis = b.hinweis; zeigeBetrieb(); });
-  auf('auftraege', a => { z.auftraege = a; if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });
+  auf('sitzungen', l => { z.sitzungen = l; zeige3d(); if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });
+  auf('auftraege', a => { z.auftraege = a; zeige3d(); zeigeTitel(); if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });
   auf('kosten', k => { z.kosten = k; zeigeKosten(); });
-  auf('notaus', n => { z.notaus = n.aktiv; zeigeNotaus(n.von); });
+  auf('notaus', n => { z.notaus = n.aktiv; zeigeNotaus(n.von); zeige3d(); });
 }
 
 $('vorlagen').innerHTML = VORLAGEN;
 ansichtKnoepfe();
-versuche(async () => { await lade(); verbinde(); });
+versuche(async () => { await lade(); verbinde(); let art = '3d'; try { art = localStorage.getItem('buero-ansicht') ?? art; } catch { /* egal */ } ansicht(art); });
 setTimeout(() => document.body.classList.remove('eintritt'), 2200);

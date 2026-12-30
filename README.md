@@ -1,7 +1,7 @@
 # Unser Büro
 
-Virtuelles Büro, in dem KI-Agents am Browserspiel „Düsselfahrt“ arbeiten. Privates Portal für zwei Personen. Stand: Stufe 3, Teamleiter und mehrere Agents.
-Ohne API-Key werden Aufträge nur notiert. Geprüft ist alles mit nachgestellten Antworten, noch nicht mit der echten Claude API.
+Virtuelles Büro in 3D, in dem KI-Agents am Browserspiel „Düsselfahrt“ arbeiten. Privates Portal für zwei Personen. Stand: Stufe 4.
+Der Ablauf mit Agents ist mit nachgestellten Antworten geprüft, noch nicht mit der echten Claude API.
 
 Das Spiel selbst ist nicht Teil dieses Repositorys.
 
@@ -31,7 +31,35 @@ API-Key, Zugangsdaten, Datenbank und Server-Adresse gehören nie in dieses Repos
   Auftrag. Das Spiel auf dem PC wird nur gelesen. Freigegebene Änderungen aus dem Büro bleiben erhalten.
 - **Testbetrieb auf dem PC:** `Büro starten.cmd`, http://localhost:5400. Dort arbeitet keine KI.
 
-## So läuft ein Auftrag
+## Ohne API-Key
+
+Beide können sofort Aufträge schicken, das Büro sammelt sie. Der Inhaber erledigt sie in seinen eigenen Claude-Sitzungen:
+
+1. In „Einsicht“ beim Auftrag auf „Selbst bearbeiten“ klicken. Der Auftragstext ist dann kopiert.
+2. Den Text in eine Claude-Sitzung im Spielordner einfügen.
+3. Claude meldet das Ergebnis selbst zurück (siehe nächster Abschnitt), oder der Inhaber klickt auf „Erledigt melden“.
+
+Das Büro startet dabei nie von allein eine Sitzung über das Claude-Abo. Ein Abo ist nur für den eigenen Gebrauch, automatische
+Aufträge anderer brauchen einen API-Key. Sobald er eingetragen ist, übernimmt das Team die wartenden Aufträge.
+
+## Eigene Claude-Sitzungen zeigen
+
+`node pc/einrichten.mjs "Name=C:\Pfad\zum\Projekt"` trägt Hooks in `~/.claude/settings.json` ein und gibt einen Prüfwert aus. Auf dem
+Server erlaubt `node server/pctoken.ts <Prüfwert>` genau diesen PC (als Nutzer `buero`, mit `BUERO_DATEN`). Das Büro zeigt dann Projekt,
+Tätigkeit und Dateiname. Eingaben, Befehle und Inhalte bleiben auf dem PC, andere Ordner heißen nur „Anderes Projekt“, und
+Dateien mit Geheimnissen erscheinen als „geschützte Datei“. `node pc/einrichten.mjs entfernen` nimmt die Hooks wieder heraus.
+
+## Partner einladen
+
+1. Dem Partner den Ordner `partner` schicken, ergänzt um `server.cmd` (`set "BUERO_PARTNER=buero-partner@server.example"`) und
+   `bekannt.txt` (Zeile des Servers aus `known_hosts`).
+2. Er entpackt ihn, startet `Büro öffnen.cmd` und schickt die angezeigte Zeile zurück. Sie ist nicht geheim.
+3. Der Inhaber startet `Partner freischalten.cmd` und fügt sie ein. Dieser Zugang führt nur ins Büro, nicht auf den Server.
+4. Im Büro unter „Konto“ einen Einladungscode erstellen. Damit setzt der Partner sein eigenes Passwort.
+
+`betrieb/partner-zugang.sh aus` sperrt den Zugang wieder.
+
+## So läuft ein Auftrag mit API-Key
 
 1. Auftrag an den Teamleiter: Er sieht ihn sich an und verteilt ihn, höchstens drei Teilaufgaben. Ein Auftrag direkt an einen
    Agent geht ohne Plan sofort los.
@@ -58,6 +86,7 @@ eigenes mit Passwort und Einmalcode. Es gibt immer höchstens ein Konto je Rolle
 | Nach Not-Aus wieder freigeben | ja | nein |
 | Agents entfernen | ja | nein |
 | Ergebnis eines Agents ins Spiel übernehmen | ja | nein |
+| Aufträge selbst bearbeiten, Partner einladen | ja | nein |
 
 ## Aufbau
 
@@ -66,7 +95,9 @@ eigenes mit Passwort und Einmalcode. Es gibt immer höchstens ein Konto je Rolle
 - `werkstatt/` läuft nur auf dem Server: startet Agents in abgeschotteten Containern, hält den API-Key, zählt die Kosten.
   `anweisungen.ts` sagt den Agents, was sie tun sollen, `sperren.ts` regelt die Dateien, `pruefung/` testet alles auf dem Server
 - `betrieb/` Dienste für den Server, `einrichten.sh` richtet sie ein oder aktualisiert sie
-- `public/` Oberfläche. `figur.js` und `raum.js` zeichnen das Büro, `punkte.js` die Punktwolken und das Licht
+- `public/` Oberfläche. `buero3d.js` und `bauteile3d.js` bauen das Büro in 3D, `figur.js` und `raum.js` zeichnen die flache Ansicht,
+  `punkte.js` die Punktwolken und das Licht. Three.js liegt bei, Lizenz in `three.LICENSE.txt`
+- `pc/` Hooks für die eigenen Claude-Sitzungen, `partner/` Startdatei für den Partner
 - `test/` automatische Tests, Start mit `npm test`
 - `daten/` Datenbank und Testzugang, gehört nicht in ein Repository
 

@@ -1,6 +1,7 @@
 import { Punkte, punkt, scheibe, welle, flug, ausZeichnung } from './punkte.js';
 
-const form = document.getElementById('form'), fehler = document.getElementById('fehler');
+const formen = [document.getElementById('form'), document.getElementById('einladung')];
+document.querySelectorAll('.wechsel').forEach(k => k.addEventListener('click', () => { for (const f of formen) f.hidden = !f.hidden; formen.find(f => !f.hidden).querySelector('input').focus(); }));
 const N = 5200, w = new Punkte(document.getElementById('wolke'), { anzahl: N, groesse: 2.3, streu: 90 });
 
 // ---------------------------------------------------------------- Bilder aus Punkten, jeweils 640 × 520
@@ -69,26 +70,33 @@ if (w.ok) {
 }
 
 // ---------------------------------------------------------------- Anmelden
-form.addEventListener('submit', async e => {
+const hinein = () => {
+  gehtRein = true;
+  clearTimeout(uhr);
+  document.body.classList.add('geht');
+  if (w.ok) { w.zu(flug(N, 1500), { dauer: .9 }); w.fuehre(0, 0, .5); }
+  setTimeout(() => location.replace('/'), w.ok && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 620 : 0);
+};
+for (const form of formen) form.addEventListener('submit', async e => {
   e.preventDefault();
-  const knopf = form.querySelector('button');
+  const knopf = form.querySelector('button'), fehler = form.querySelector('.fehlertext'), daten = Object.fromEntries(new FormData(form)), neu = form.id === 'einladung';
   knopf.disabled = true;
   fehler.textContent = '';
   try {
-    const a = await fetch('/api/login', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(Object.fromEntries(new FormData(form))),
-    });
-    if (a.ok) {
-      gehtRein = true;
-      clearTimeout(uhr);
-      document.body.classList.add('geht');
-      if (w.ok) { w.zu(flug(N, 1500), { dauer: .9 }); w.fuehre(0, 0, .5); }
-      setTimeout(() => location.replace('/'), w.ok && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 620 : 0);
+    if (neu && daten.passwort !== daten.nochmal) throw 'Die beiden Passwörter sind verschieden.';
+    const a = await fetch(neu ? '/api/einloesen' : '/api/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(daten),
+    }), d = await a.json();
+    if (a.ok && neu) {
+      const h = document.createElement('p'), k = document.createElement('button');
+      h.textContent = `Fertig. Dein Anmeldename ist „${d.konto}“. Merk ihn dir für das nächste Mal, zusammen mit deinem Passwort.`;
+      k.className = 'knopf haupt'; k.type = 'button'; k.textContent = 'Ins Büro'; k.addEventListener('click', hinein);
+      form.replaceChildren(form.querySelector('h1'), h, k); k.focus();
       return;
     }
-    fehler.textContent = (await a.json()).fehler;
-  } catch { fehler.textContent = 'Das Büro ist gerade nicht erreichbar.'; }
+    if (a.ok) return hinein();
+    fehler.textContent = d.fehler;
+  } catch (x) { fehler.textContent = typeof x === 'string' ? x : 'Das Büro ist gerade nicht erreichbar.'; }
   form.animate([0, -7, 6, -4, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 380, easing: 'ease-out' });
   knopf.disabled = false;
 });

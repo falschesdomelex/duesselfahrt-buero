@@ -5,20 +5,31 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#08080a"><title>Unser Büro</title>
 <link rel="icon" href="/icon.svg"><link rel="preload" href="/schrift.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/stil.css">
 </head>
-<body class="eintritt" data-ansicht="buero">
+<body class="eintritt" data-ansicht="buero" data-bild="3d">
 <div id="vorlagen"></div>
 <header class="leiste">
   <strong class="marke">Unser Büro</strong>
   <span class="testhinweis" id="testhinweis" hidden title="Es arbeitet noch keine echte KI. Aufgaben, Änderungen und Kosten sind Beispiele.">Testbetrieb</span>
   <span class="verbindung" id="verbindung" role="status" hidden>Verbindung unterbrochen</span>
-  <div class="kosten" id="kosten"></div>
+  <button class="kosten" id="kosten" type="button" title="Kosten im Einzelnen"></button>
   <button class="knopf notaus" id="notaus" type="button">Not-Aus</button>
+  <button class="knopf leise" id="konto" type="button">Konto</button>
   <button class="knopf leise" id="abmelden" type="button">Abmelden</button>
 </header>
 <div class="stopp" id="stopp" role="status" hidden></div>
 <div class="hinweisband" id="hinweis" role="status" hidden></div>
 <div class="haupt">
+  <div class="raum3d" id="raum3d">
+    <canvas tabindex="0" aria-label="Büro in 3D. Pfeiltasten verschieben, Plus und Minus ändern den Abstand."></canvas>
+    <div class="schilder"></div>
+    <div class="stand3d" id="stand3d"></div>
+    <div class="werkzeuge" role="toolbar" aria-label="Ansicht steuern">
+      <button class="knopf" id="w-zurueck" type="button" hidden>Ganzes Büro</button><button class="knopf" id="w-figur" type="button" hidden>Figur ändern</button>
+      <span><button class="knopf" id="w-nah" type="button" aria-label="Näher heran">+</button><button class="knopf" id="w-fern" type="button" aria-label="Weiter weg">−</button><button class="knopf" id="w-ganz" type="button" title="Ansicht zurücksetzen">Mitte</button><button class="knopf" id="w-2d" type="button" title="Zur flachen Ansicht">2D</button></span>
+    </div>
+  </div>
   <main class="halle" id="halle">
+    <button class="knopf nach3d" id="w-3d" type="button">3D-Ansicht</button>
     <section class="chefs" id="chefs" aria-label="Chefbüros"></section>
     <section class="leitung" id="leitung" aria-label="Teamleitung"></section>
     <section class="flur" aria-label="Status des Teams"><canvas id="feld" aria-hidden="true"></canvas><div><dl class="tafel" id="tafel"></dl><p>Jedes Licht ist ein Agent.</p></div></section>

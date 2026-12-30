@@ -9,6 +9,9 @@ api-key
 
 # Nur auf dem eigenen PC: Server-Adresse, Pfade und Vertragsnotizen
 server.cmd
+partner/server.cmd
+partner/bekannt.txt
+Partner-Paket.zip
 STUFE-2.md
 
 # Wird beim Einrichten aus dem Spiel kopiert

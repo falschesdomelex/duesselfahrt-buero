@@ -2,7 +2,7 @@
 // Das Portal selbst kennt weder den API-Key noch die Container.
 import http from 'node:http';
 import { zufallsAussehen, zufallsName } from './aussehen.ts';
-import { passend, voll, type Ausgang, type Betrieb } from './simulation.ts';
+import { passend, voll, type Ausgang, type Betrieb, type Selbst } from './simulation.ts';
 import type { Agent, Auftrag, DiffZeile, Ergebnis, Konto, Speicher } from './speicher.ts';
 
 const SCHRITTE = ['Auftrag lesen', 'Code ansehen', 'Ändern', 'Prüfen', 'Bericht schreiben'];
@@ -16,12 +16,17 @@ const PLATZ: Record<string, 'arbeit' | 'leitung' | 'gespraech'> = { arbeit: 'arb
 const PLAETZE = { arbeit: 3, leitung: 1, gespraech: 1 };
 const kuerze = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
+/** Hat an diesem Lauf schon jemand gearbeitet? */
+export const begonnen = (x: Auftrag) => x.status !== 'offen' || x.runde > 0 || x.kosten > 0;
+
 export class Echtbetrieb implements Betrieb {
   readonly test = false;
   private s: Speicher; private aus: Ausgang; private sockel: string;
   private verbunden = false; private schluessel = false; private zu = false; private startet = false; private nochmal = false;
   private strom: http.ClientRequest | null = null; private uhr: NodeJS.Timeout; private neu: NodeJS.Timeout | null = null;
   private antwortet = new Set<number>();
+  /** Zuletzt gemeldeter Betrag je Lauf. Beginnt ein Lauf neu, zählt auch die Werkstatt wieder von null. */
+  private gemeldet = new Map<number, number>();
 
   constructor(s: Speicher, aus: Ausgang, sockel: string) {
     this.s = s; this.aus = aus; this.sockel = sockel;
@@ -34,7 +39,7 @@ export class Echtbetrieb implements Betrieb {
 
   hinweis(): string {
     if (!this.verbunden) return 'Die Werkstatt ist gerade nicht erreichbar. Aufträge warten so lange.';
-    if (!this.schluessel) return 'Es fehlt noch der API-Key auf dem Server. Aufträge werden notiert und starten danach.';
+    if (!this.schluessel) return `Noch ohne API-Guthaben: Aufträge werden hier gesammelt, ${this.inhaber()} bearbeitet sie vorerst selbst.`;
     if (Number(this.s.wert('kosten', '0')) >= Number(this.s.wert('limit', '20'))) return 'Das Monatslimit ist erreicht. Aufträge warten bis zum nächsten Monat.';
     return '';
   }
@@ -186,7 +191,11 @@ export class Echtbetrieb implements Betrieb {
     this.s.agentAendern(a.id, { status: st === 'fertig' ? 'fertig' : st === 'fehler' ? 'fehler' : 'wartet', hinweis: st === 'fehler' ? 'Letzter Auftrag nicht abgeschlossen' : '' });
   }
   private kostenLauf(lauf: Auftrag, betrag: number) {
-    this.s.auftragAendern(lauf.id, { kosten: betrag });
+    const vorher = this.gemeldet.get(lauf.id) ?? lauf.kosten, dazu = betrag >= vorher ? betrag - vorher : betrag;
+    this.gemeldet.set(lauf.id, betrag);
+    if (dazu <= 0) return;
+    this.s.auftragAendern(lauf.id, { kosten: lauf.kosten + dazu });
+    this.s.buche({ lauf: lauf.id, gruppe: lauf.gruppe, agent: lauf.agent_id, von: this.s.auftrag(lauf.gruppe)?.von ?? lauf.von, betrag: dazu });
     if (lauf.gruppe) this.s.auftragAendern(lauf.gruppe, { kosten: this.s.kinder(lauf.gruppe).reduce((n, k) => n + k.kosten, 0) });
   }
   private inhaber() { return this.s.konten().find(k => k.rolle === 'inhaber')?.name ?? 'der Inhaber'; }
@@ -275,7 +284,8 @@ export class Echtbetrieb implements Betrieb {
     this.s.auftragStatus(g.id, status, null);
     for (const k of this.s.kinder(g.id)) {
       if (k.status === 'offen') { this.s.auftragStatus(k.id, 'fehler', k.agent_id); if (k.agent_id != null) this.aus.agent(k.agent_id); }
-      if (k.status === 'laeuft') void this.ruf('POST', '/abbruch', { id: k.id }).catch(() => {});
+      else if (k.status === 'laeuft' && k.art === 'selbst') this.s.auftragStatus(k.id, status, null);
+      else if (k.status === 'laeuft') void this.ruf('POST', '/abbruch', { id: k.id }).catch(() => {});
     }
     this.sage(this.s.leitung(), text, g.id);
   }
@@ -331,6 +341,7 @@ export class Echtbetrieb implements Betrieb {
         const team = this.s.agents().some(a => !a.leitung);
         for (const g of this.s.aktive()) if (team && !this.s.kinder(g.id).length) { this.beginne(g); geaendert = true; }
         for (const x of this.s.wartende()) {
+          if (this.s.auftrag(x.id)?.status !== 'offen') continue; // inzwischen zurückgezogen
           const lauf = this.s.laufende();
           const gleiche = lauf.filter(l => PLATZ[l.art] === PLATZ[x.art]).length;
           const a = (x.agent_id != null && this.s.agent(x.agent_id)) || (x.art === 'arbeit' ? passend(this.s, x.titel) : null);
@@ -350,6 +361,7 @@ export class Echtbetrieb implements Betrieb {
     const nr = x.gruppe ?? x.id;
     // Erst eintragen, dann starten: Die ersten Meldungen kommen sofort.
     this.s.auftragStatus(x.id, 'laeuft', a.id);
+    this.gemeldet.set(x.id, 0);
     if (x.art === 'arbeit') this.s.agentAendern(a.id, { status: 'arbeitet', auftrag_id: x.id, schritt_nr: 0, schritte: SCHRITTE, datei: '', diff: [], hinweis: '' });
     else if (!a.leitung) this.s.agentAendern(a.id, { status: 'arbeitet', hinweis: 'Beantwortet eine Nachricht' });
     let r: { code: number; d: any };
@@ -439,6 +451,32 @@ export class Echtbetrieb implements Betrieb {
     this.schluss(g, `${k.name} hat Auftrag #${g.id} abgebrochen. Davon wird nichts übernommen.`);
     this.aus.auftraege();
     void this.weiter();
+    return null;
+  }
+  /** Der Inhaber macht einen Auftrag selbst, in seiner eigenen Claude-Sitzung. Das Team fängt ihn dann nicht an. */
+  selbst(id: number, k: Konto, aktion: Selbst, bericht = ''): string | null {
+    const g = this.s.auftrag(id);
+    if (g?.art !== 'auftrag' || (g.status !== 'offen' && g.status !== 'laeuft')) return 'Dieser Auftrag ist schon abgeschlossen.';
+    const kinder = this.s.kinder(id), meins = kinder.find(x => x.art === 'selbst' && x.status === 'laeuft');
+    if (aktion === 'nimm') {
+      if (meins) return null;
+      if (kinder.some(begonnen)) return 'Das Team arbeitet schon an diesem Auftrag.';
+      for (const x of kinder) { this.s.laufWeg(x.id); if (x.agent_id != null) this.aus.agent(x.agent_id); }
+      this.s.auftragNeu(kuerze(g.titel, 140), g.von, null, { art: 'selbst', gruppe: g.id });
+      this.s.auftragStatus(g.id, 'laeuft', null);
+      this.s.auftragStatus(this.s.kinder(id, 'selbst').at(-1)!.id, 'laeuft', null);
+      this.sage(this.s.leitung(), `${k.name} kümmert sich selbst um Auftrag #${g.id}.`, g.id);
+    } else if (!meins) return 'Dieser Auftrag ist gerade nicht bei dir.';
+    else if (aktion === 'zurueck') {
+      this.s.laufWeg(meins.id);
+      if (this.s.agents().some(a => !a.leitung)) this.beginne(g);
+      this.sage(this.s.leitung(), `${k.name} hat Auftrag #${g.id} an das Team zurückgegeben.`, g.id);
+      void this.weiter();
+    } else {
+      this.s.auftragAendern(meins.id, { bericht });
+      this.schluss(g, `${k.name} hat Auftrag #${g.id} erledigt${g.von === k.name ? '' : `, der Wunsch kam von ${g.von}`}.\n\n${bericht}`, 'fertig');
+    }
+    this.aus.auftraege();
     return null;
   }
   async notaus(aktiv: boolean) {

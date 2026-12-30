@@ -21,7 +21,7 @@ export interface Auftrag {
   status: 'offen' | 'laeuft' | 'fertig' | 'fehler'; erstellt: number;
   nur_lesen: number; freigabe: '' | 'offen' | 'uebernommen' | 'verworfen'; ergebnis: string; kosten: number;
   /** „auftrag“ kommt von den Chefs. Alles andere sind Läufe einzelner Agents, die zu einem Auftrag gehören können. */
-  art: 'auftrag' | 'plan' | 'arbeit' | 'pruefung' | 'gespraech'; gruppe: number | null;
+  art: 'auftrag' | 'plan' | 'arbeit' | 'pruefung' | 'gespraech' | 'selbst'; gruppe: number | null;
   text: string; dateien: string[]; nach: number[]; runde: number; bericht: string; warum: string;
   /** Bei Rückfragen aus dem Team: „Lauf:Frage“, wohin die Antwort geht. */
   antwort: string;
@@ -61,12 +61,20 @@ create table if not exists verlauf(
   id integer primary key autoincrement, agent_id integer not null, zeit integer not null, art text not null, text text not null);
 create index if not exists verlauf_agent on verlauf(agent_id, id);
 create table if not exists einstellungen(schluessel text primary key, wert text not null);
+create table if not exists buchungen(
+  id integer primary key autoincrement, zeit integer not null, tag text not null, lauf integer, gruppe integer,
+  agent integer, von text not null, betrag real not null);
+create index if not exists buchungen_tag on buchungen(tag);
 `;
 
 const AGENT_FELDER = ['vorname', 'nachname', 'herkunft', 'rolle', 'aussehen', 'status', 'auftrag_id',
   'schritt_nr', 'schritte', 'datei', 'diff', 'hinweis'] as const;
 const JSON_FELDER = new Set(['aussehen', 'schritte', 'diff']);
 const AUFTRAG_FELDER = ['status', 'agent_id', 'freigabe', 'kosten', 'text', 'runde', 'bericht', 'warum'] as const;
+
+const TAG = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' });
+/** Kalendertag in Düsseldorf, zum Beispiel 2026-12-30. */
+export const kalendertag = (zeit: number) => TAG.format(zeit);
 
 export class Speicher {
   db: DatabaseSync;
@@ -103,6 +111,11 @@ export class Speicher {
       totp=excluded.totp, totp_schritt=0, test=excluded.test`,
       k.login.toLowerCase(), k.name, k.rolle, k.passwort, k.totp, k.test ? 1 : 0, JSON.stringify(k.aussehen));
     this.tu('delete from sitzungen where konto_id = (select id from konten where rolle = ?)', k.rolle);
+  }
+  /** Eigenes Passwort. Alle bisherigen Anmeldungen dieses Kontos enden damit. */
+  kontoPasswort(id: number, passwort: string) {
+    this.tu('update konten set passwort = ?, test = 0 where id = ?', passwort, id);
+    this.tu('delete from sitzungen where konto_id = ?', id);
   }
   kontoAussehen(id: number, a: Aussehen) { this.tu('update konten set aussehen = ? where id = ?', JSON.stringify(a), id); }
   totpBenutzt(id: number, schritt: number) { this.tu('update konten set totp_schritt = ? where id = ?', schritt, id); }
@@ -180,13 +193,35 @@ export class Speicher {
   }
   offene(agentId: number): Auftrag[] { return this.auftraegeAus("select * from auftraege where status = 'offen' and nur_lesen = 0 and agent_id = ? order by id", agentId); }
   /** Läufe einzelner Agents, die auf ihren Start warten. */
-  wartende(): Auftrag[] { return this.auftraegeAus("select * from auftraege where status = 'offen' and art <> 'auftrag' order by id"); }
-  laufende(): Auftrag[] { return this.auftraegeAus("select * from auftraege where status = 'laeuft' and art <> 'auftrag' order by id"); }
+  wartende(): Auftrag[] { return this.auftraegeAus("select * from auftraege where status = 'offen' and art not in ('auftrag','selbst') order by id"); }
+  laufende(): Auftrag[] { return this.auftraegeAus("select * from auftraege where status = 'laeuft' and art not in ('auftrag','selbst') order by id"); }
+  /** Entfernt einen Lauf, der nie begonnen hat. */
+  laufWeg(id: number) { this.tu("delete from auftraege where id = ? and art <> 'auftrag'", id); }
   freigaben(): Auftrag[] { return this.auftraegeAus("select * from auftraege where freigabe = 'offen' order by id"); }
   auftragErgebnis(id: number, d: { freigabe?: Auftrag['freigabe']; ergebnis?: Ergebnis; kosten?: number }) {
     if (d.freigabe !== undefined) this.tu('update auftraege set freigabe = ? where id = ?', d.freigabe, id);
     if (d.ergebnis !== undefined) this.tu('update auftraege set ergebnis = ? where id = ?', JSON.stringify(d.ergebnis), id);
     if (d.kosten !== undefined) this.tu('update auftraege set kosten = ? where id = ?', d.kosten, id);
+  }
+
+  // ---- Kosten
+  buche(b: { lauf: number | null; gruppe: number | null; agent: number | null; von: string; betrag: number; zeit?: number }) {
+    const zeit = b.zeit ?? Date.now();
+    this.tu('insert into buchungen(zeit,tag,lauf,gruppe,agent,von,betrag) values (?,?,?,?,?,?,?)', zeit, kalendertag(zeit), b.lauf, b.gruppe, b.agent, b.von, b.betrag);
+  }
+  /** Die letzten 30 Tage und wofür das Geld in diesem Monat ausgegeben wurde. */
+  kostenBericht(jetzt = Date.now()) {
+    const monat = `${kalendertag(jetzt).slice(0, 7)}-%`;
+    const je = new Map(this.alle('select tag, sum(betrag) b from buchungen where tag > ? group by tag', kalendertag(jetzt - 30 * 86400_000)).map(z => [z.tag, z.b]));
+    const tage = Array.from({ length: 30 }, (_, i) => { const tag = kalendertag(jetzt - (29 - i) * 86400_000); return { tag, betrag: Number(je.get(tag) ?? 0) }; });
+    return {
+      tage,
+      personen: this.alle('select von name, sum(betrag) betrag from buchungen where tag like ? group by von order by betrag desc', monat),
+      agents: this.alle(`select coalesce(a.vorname || ' ' || a.nachname, 'Nicht zugeordnet') name, a.rolle, sum(b.betrag) betrag from buchungen b
+        left join agents a on a.id = b.agent where b.tag like ? group by b.agent order by betrag desc`, monat),
+      auftraege: this.alle(`select g.id, g.titel, sum(b.betrag) betrag from buchungen b join auftraege g on g.id = b.gruppe
+        where b.tag like ? group by g.id order by betrag desc limit 8`, monat),
+    };
   }
 
   // ---- Chat und Verlauf

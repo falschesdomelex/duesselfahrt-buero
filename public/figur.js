@@ -9,6 +9,9 @@ const grau = hex => {
 export const setzeOptionen = o => { optionen = o; };
 const farbe = (merkmal, id) => { const f = optionen[merkmal]?.find(o => o.id === id)?.farbe ?? '#888888'; return bunt ? f : grau(f); };
 
+/** Farbe eines Merkmals, wie sie im Büro erscheint. Für das 3D-Büro. */
+export const grauton = (merkmal, id) => farbe(merkmal, id);
+
 export function abdunkeln(hex, anteil) {
   const n = parseInt(hex.slice(1), 16);
   const k = v => Math.round(Math.max(0, Math.min(255, anteil > 0 ? v * (1 - anteil) : v + (255 - v) * -anteil))).toString(16).padStart(2, '0');

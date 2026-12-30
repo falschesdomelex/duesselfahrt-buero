@@ -15,6 +15,16 @@
     <label>Einmalcode<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Bei Testkonten leer lassen"><i></i></label>
     <p id="fehler" class="fehlertext" role="alert"></p>
     <button class="knopf haupt" type="submit">Anmelden</button>
+    <button class="knopf leise wechsel" type="button">Ich habe einen Einladungscode</button>
+  </form>
+  <form id="einladung" class="tuer" hidden>
+    <h1>Willkommen</h1>
+    <label>Einladungscode<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required><i></i></label>
+    <label>Eigenes Passwort, mindestens 10 Zeichen<input name="passwort" type="password" autocomplete="new-password" minlength="10" required><i></i></label>
+    <label>Passwort wiederholen<input name="nochmal" type="password" autocomplete="new-password" minlength="10" required><i></i></label>
+    <p class="fehlertext" role="alert"></p>
+    <button class="knopf haupt" type="submit">Zugang einrichten</button>
+    <button class="knopf leise wechsel" type="button">Zurück zur Anmeldung</button>
   </form>
 </main>
 <script type="module" src="/login.js"></script>
