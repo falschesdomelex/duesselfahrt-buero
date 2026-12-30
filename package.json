@@ -1,0 +1,13 @@
+{
+  "name": "duesselfahrt-buero",
+  "version": "0.1.0",
+  "description": "Privates virtuelles Büro für das Spielprojekt",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/start.ts",
+    "konto": "node server/konto.ts",
+    "test": "node --test \"test/*.test.ts\""
+  }
+}

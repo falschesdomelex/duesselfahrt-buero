@@ -1,0 +1,15 @@
+node_modules/
+daten/
+.env*
+*.log
+*.pem
+*.key
+api-key
+*.sqlite*
+
+# Nur auf dem eigenen PC: Server-Adresse, Pfade und Vertragsnotizen
+server.cmd
+STUFE-2.md
+
+# Wird beim Einrichten aus dem Spiel kopiert
+werkstatt/spiel-pakete/

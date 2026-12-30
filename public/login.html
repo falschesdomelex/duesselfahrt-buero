@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#08080a"><title>Anmelden · Büro</title>
+<link rel="icon" href="/icon.svg"><link rel="preload" href="/schrift.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/stil.css">
+</head>
+<body class="anmeldung">
+<canvas id="wolke" aria-hidden="true"></canvas>
+<main>
+  <form id="form" class="tuer">
+    <h1>Unser Büro</h1>
+    <label>Konto<input name="konto" autocomplete="username" autocapitalize="none" required autofocus><i></i></label>
+    <label>Passwort<input name="passwort" type="password" autocomplete="current-password" required><i></i></label>
+    <label>Einmalcode<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Bei Testkonten leer lassen"><i></i></label>
+    <p id="fehler" class="fehlertext" role="alert"></p>
+    <button class="knopf haupt" type="submit">Anmelden</button>
+  </form>
+</main>
+<script type="module" src="/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,328 @@
+// HTTP-Schnittstelle: Anmeldung, Büro-Zustand, Live-Strom und Aktionen.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { Anmeldesperre, LEERER_HASH, pruefePasswort, pruefeTotp } from './auth.ts';
+import { HERKUENFTE, OPTIONEN, pruefeAussehen, zufallsAussehen, zufallsName } from './aussehen.ts';
+import { ROLLEN, Simulation, type Ausgang, type Betrieb } from './simulation.ts';
+import type { Agent, Auftrag, Konto, Speicher } from './speicher.ts';
+
+const SITZUNG_MS = 7 * 24 * 3600_000;
+const TYPEN: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+};
+const OEFFENTLICH = new Set(['/login.html', '/login.js', '/stil.css', '/punkte.js', '/schrift.woff2', '/schrift-ext.woff2', '/icon.svg']);
+
+class Fehler extends Error {
+  code: number;
+  constructor(code: number, text: string) { super(text); this.code = code; }
+}
+
+export interface AppOptionen {
+  speicher: Speicher; oeffentlich: string;
+  /** Nur lokal: erlaubt http und ausschließlich localhost als Host. */
+  lokal: boolean;
+  /** Hostname im echten Betrieb, z. B. buero.example.de */
+  host?: string;
+  takt?: number;
+  /** Ohne Angabe läuft der Testbetrieb. */
+  betrieb?: (s: Speicher, aus: Ausgang) => Betrieb;
+}
+
+export function agentAnsicht(s: Speicher, a: Agent) {
+  // Während eines Gesprächs tritt der letzte Auftrag in den Hintergrund.
+  const spricht = !a.leitung && a.status === 'arbeitet' && !!a.hinweis;
+  const auftrag = spricht ? null : s.auftrag(a.auftrag_id);
+  // Nach außen zählt die Nummer, unter der die Chefs den Auftrag kennen.
+  const haupt = auftrag && (s.auftrag(auftrag.gruppe) ?? auftrag);
+  return {
+    id: a.id, leitung: !!a.leitung, vorname: a.vorname, nachname: a.nachname, herkunft: a.herkunft, rolle: a.rolle,
+    aussehen: a.aussehen, status: a.status, hinweis: a.hinweis,
+    auftrag: auftrag && { id: haupt!.id, titel: auftrag.titel, von: auftrag.von, freigabe: haupt!.freigabe, kosten: auftrag.kosten, laeuft: auftrag.status === 'laeuft' },
+    schritte: spricht ? [] : a.schritte, schrittNr: a.schritt_nr, datei: a.datei,
+    diff: spricht ? [] : a.schritt_nr >= 2 || a.status === 'fertig' ? a.diff : [],
+    warteschlange: s.offene(a.id).map(o => ({ id: o.gruppe ?? o.id, titel: o.titel, von: o.von, warum: o.warum })),
+  };
+}
+
+/** Ein Auftrag der Chefs mit allem, was das Team daraus gemacht hat. */
+export function auftragAnsicht(s: Speicher, g: Auftrag) {
+  const kinder = s.kinder(g.id), letzter = kinder.at(-1), aktiv = g.status === 'offen' || g.status === 'laeuft';
+  const stand = !aktiv ? { offen: 'Wartet auf Freigabe', uebernommen: 'Übernommen', verworfen: 'Nicht übernommen', '': g.status === 'fertig' ? 'Erledigt' : 'Nicht abgeschlossen' }[g.freigabe]
+    : !letzter ? 'Wartet auf ein Team' : letzter.art === 'pruefung' ? (letzter.status === 'laeuft' ? 'Wird geprüft' : 'Wartet auf die Prüfung')
+      : letzter.art === 'plan' ? (letzter.status === 'laeuft' ? 'Wird geplant' : 'Wartet auf den Teamleiter') : kinder.some(k => k.art === 'arbeit' && k.status === 'laeuft') ? 'In Arbeit' : 'Wartet';
+  return {
+    id: g.id, titel: g.titel, von: g.von, status: g.status, aktiv, stand, freigabe: g.freigabe, kosten: g.kosten, ergebnis: !!g.ergebnis && g.freigabe !== '',
+    aufgaben: kinder.filter(k => k.art === 'arbeit').map(k => ({ id: k.id, titel: k.titel, agent: k.agent_id, status: k.status, warum: k.status === 'offen' ? k.warum : '' })),
+  };
+}
+
+export function erstelleApp(o: AppOptionen) {
+  const { speicher: s } = o;
+  const sperre = new Anmeldesperre();
+  const stroeme = new Set<{ res: http.ServerResponse; konto: number; token: string }>();
+
+  const senden = (typ: string, daten: unknown) => {
+    const text = `event: ${typ}\ndata: ${JSON.stringify(daten)}\n\n`;
+    for (const st of stroeme) st.res.write(text);
+  };
+  const aus: Ausgang = {
+    agent: id => { const a = s.agent(id); if (a) senden('agent', agentAnsicht(s, a)); },
+    nachricht: n => senden('nachricht', n),
+    verlauf: v => senden('verlauf', v),
+    kosten: () => senden('kosten', kosten()),
+    notaus: aktiv => senden('notaus', { aktiv, von: '' }),
+    betrieb: () => senden('betrieb', { hinweis: sim.hinweis() }),
+    auftraege: () => senden('auftraege', auftraege()),
+  };
+  const auftraege = () => (sim.test ? [] : s.uebersicht().map(g => auftragAnsicht(s, g)));
+  const sim: Betrieb = o.betrieb ? o.betrieb(s, aus) : new Simulation(s, aus);
+  const online = (id: number) => [...stroeme].some(x => x.konto === id);
+  const kosten = () => ({ verbraucht: Number(s.wert('kosten', '0')), limit: Number(s.wert('limit', '20')) });
+  const chefs = () => s.konten().map(k => ({ id: k.id, name: k.name, rolle: k.rolle, aussehen: k.aussehen, online: online(k.id) }));
+
+  // Ohne Zuschauer pausiert der Testbetrieb, damit sich nichts sinnlos ansammelt.
+  const uhr = setInterval(() => { if (stroeme.size) sim.takt(Date.now()); }, o.takt ?? 1000);
+  const puls = setInterval(() => { for (const st of stroeme) st.res.write(': puls\n\n'); }, 25_000);
+  uhr.unref(); puls.unref();
+
+  const token = (req: http.IncomingMessage) => /(?:^|;\s*)buero=([\w-]{20,100})/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+  const cookie = (wert: string, sekunden: number) =>
+    `buero=${wert}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${sekunden}${o.lokal ? '' : '; Secure'}`;
+
+  function json(res: http.ServerResponse, code: number, daten: unknown, kopf: http.OutgoingHttpHeaders = {}) {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...kopf });
+    res.end(JSON.stringify(daten));
+  }
+
+  async function koerper(req: http.IncomingMessage): Promise<Record<string, any>> {
+    if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) throw new Fehler(415, 'Nur JSON ist erlaubt.');
+    const teile: Buffer[] = [];
+    let groesse = 0;
+    for await (const t of req) {
+      groesse += t.length;
+      if (groesse > 16_384) throw new Fehler(413, 'Die Anfrage ist zu groß.');
+      teile.push(t);
+    }
+    let d: unknown;
+    try { d = JSON.parse(Buffer.concat(teile).toString('utf8') || '{}'); } catch { throw new Fehler(400, 'Ungültiges JSON.'); }
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Fehler(400, 'Ungültige Anfrage.');
+    return d as Record<string, any>;
+  }
+
+  const text = (w: unknown, name: string, max: number): string => {
+    const t = typeof w === 'string' ? w.trim() : '';
+    if (!t) throw new Fehler(400, `${name} fehlt.`);
+    if (t.length > max) throw new Fehler(400, `${name} ist zu lang (höchstens ${max} Zeichen).`);
+    return t;
+  };
+  const nurInhaber = (k: Konto) => { if (k.rolle !== 'inhaber') throw new Fehler(403, 'Das darf nur der Inhaber.'); };
+  const aussehen = (w: unknown) => {
+    const a = pruefeAussehen(w);
+    if (!a) throw new Fehler(400, 'Das Aussehen enthält unbekannte Werte.');
+    return a;
+  };
+  const holeAgent = (id: string) => {
+    const a = s.agent(Number(id));
+    if (!a) throw new Fehler(404, 'Diesen Agent gibt es nicht mehr.');
+    return a;
+  };
+
+  async function anmelden(req: http.IncomingMessage, res: http.ServerResponse) {
+    const d = await koerper(req);
+    const login = String(d.konto ?? '').trim().toLowerCase().slice(0, 60);
+    // Im echten Betrieb steht der eigene HTTPS-Vermittler davor; der letzte Eintrag stammt von ihm.
+    const weiter = o.lokal ? '' : String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
+    const ip = weiter || req.socket.remoteAddress || '';
+    const schluessel = [`ip:${ip}`, `konto:${ip}:${login}`];
+    const warte = Math.max(...schluessel.map(k => sperre.wartezeit(k)));
+    if (warte) throw new Fehler(429, `Zu viele Versuche. Bitte ${warte} Sekunden warten.`);
+
+    const k = s.kontoLogin(login);
+    const passwortOk = pruefePasswort(String(d.passwort ?? '').slice(0, 200), k?.passwort ?? LEERER_HASH);
+    const schritt = k?.totp ? pruefeTotp(k.totp, String(d.code ?? '').replace(/\s/g, ''), k.totp_schritt) : 0;
+    if (!k || !passwortOk || schritt === null) {
+      schluessel.forEach(x => sperre.fehlschlag(x));
+      throw new Fehler(401, 'Konto, Passwort oder Einmalcode stimmt nicht.');
+    }
+    schluessel.forEach(x => sperre.erfolg(x));
+    if (schritt) s.totpBenutzt(k.id, schritt);
+    json(res, 200, { ok: true }, { 'set-cookie': cookie(s.sitzungNeu(k.id, SITZUNG_MS), SITZUNG_MS / 1000) });
+  }
+
+  function strom(req: http.IncomingMessage, res: http.ServerResponse, k: Konto) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    res.write('retry: 2000\n\n');
+    const eintrag = { res, konto: k.id, token: token(req) };
+    stroeme.add(eintrag);
+    senden('chefs', chefs());
+    req.on('close', () => { if (stroeme.delete(eintrag)) senden('chefs', chefs()); });
+  }
+
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, pfad: string, k: Konto) {
+    const weg = `${req.method} ${pfad}`;
+    const m = /^\/api\/agents\/(\d+)(\/verlauf)?$/.exec(pfad);
+
+    if (weg === 'GET /api/zustand') {
+      return json(res, 200, {
+        ich: { id: k.id, name: k.name, rolle: k.rolle }, chefs: chefs(),
+        agents: s.agents().map(a => agentAnsicht(s, a)), nachrichten: s.nachrichten(),
+        notaus: s.wert('notaus', '0') === '1', kosten: kosten(),
+        optionen: OPTIONEN, rollen: ROLLEN, herkuenfte: HERKUENFTE.map(h => ({ id: h.id, label: h.label })),
+        testbetrieb: sim.test, hinweis: sim.hinweis(), auftraege: auftraege(),
+      });
+    }
+    if (weg === 'GET /api/strom') return strom(req, res, k);
+    if (weg === 'POST /api/logout') {
+      const t = token(req);
+      s.sitzungEnde(t);
+      for (const st of stroeme) if (st.token === t) st.res.end();
+      return json(res, 200, { ok: true }, { 'set-cookie': cookie('', 0) });
+    }
+    if (weg === 'POST /api/nachrichten') {
+      const d = await koerper(req);
+      const t = text(d.text, 'Der Text', 2000);
+      const an = d.an == null ? s.leitung() : holeAgent(String(d.an));
+      sim.vonMensch(k, an, t, d.auftrag === true);
+      return json(res, 201, { ok: true });
+    }
+    if (weg === 'POST /api/vorschlag') {
+      const d = await koerper(req);
+      const h = HERKUENFTE.some(x => x.id === d.herkunft) ? String(d.herkunft) : undefined;
+      const name = zufallsName(h, new Set(s.agents().map(a => `${a.vorname} ${a.nachname}`)));
+      // Beim Neuwürfeln einer bestehenden Figur zählt deren eigener Vorname.
+      const vorname = typeof d.vorname === 'string' ? d.vorname : name.vorname;
+      return json(res, 200, { ...name, aussehen: zufallsAussehen(h ? name.herkunft : undefined, Math.random, vorname) });
+    }
+    if (weg === 'POST /api/agents') {
+      const d = await koerper(req);
+      if (s.agents().length > 60) throw new Fehler(409, 'Das Büro ist voll (höchstens 60 Agents).');
+      if (!HERKUENFTE.some(h => h.id === d.herkunft)) throw new Fehler(400, 'Unbekannte Namensherkunft.');
+      const a = s.agentNeu({
+        vorname: text(d.vorname, 'Der Vorname', 30), nachname: text(d.nachname, 'Der Nachname', 30),
+        herkunft: d.herkunft, rolle: text(d.rolle, 'Die Rolle', 30), aussehen: aussehen(d.aussehen),
+      });
+      sim.begruessen(a, k);
+      return json(res, 201, { id: a.id });
+    }
+    if (weg === 'PATCH /api/ich') {
+      s.kontoAussehen(k.id, aussehen((await koerper(req)).aussehen));
+      senden('chefs', chefs());
+      return json(res, 200, { ok: true });
+    }
+    if (weg === 'POST /api/notaus') {
+      const an = (await koerper(req)).aktiv === true;
+      if (!an) nurInhaber(k); // Stoppen dürfen beide, wieder freigeben nur der Inhaber.
+      // Anhalten gilt im Portal sofort, Freigeben erst, wenn auch die Werkstatt zugestimmt hat.
+      if (an) { s.wertSetzen('notaus', '1'); senden('notaus', { aktiv: true, von: k.name }); }
+      try { await sim.notaus(an); } catch {
+        throw new Fehler(502, an ? 'Neue Aufträge sind gesperrt, aber die Werkstatt antwortet nicht. Laufende Arbeit könnte noch weitergehen.' : 'Die Werkstatt antwortet nicht. Das Büro bleibt angehalten.');
+      }
+      if (!an) { s.wertSetzen('notaus', '0'); senden('notaus', { aktiv: false, von: k.name }); }
+      return json(res, 200, { ok: true });
+    }
+    const stopp = /^\/api\/auftraege\/(\d+)\/abbruch$/.exec(pfad);
+    if (stopp && req.method === 'POST') {
+      await koerper(req);
+      const grund = await sim.auftragAbbrechen(Number(stopp[1]), k);
+      if (grund) throw new Fehler(409, grund);
+      return json(res, 200, { ok: true });
+    }
+    const f = /^\/api\/auftraege\/(\d+)(\/freigabe)?$/.exec(pfad);
+    if (f) {
+      const auftrag = s.auftrag(Number(f[1]));
+      if (!auftrag?.ergebnis) throw new Fehler(404, 'Zu diesem Auftrag gibt es kein Ergebnis.');
+      if (!f[2] && req.method === 'GET') {
+        return json(res, 200, { id: auftrag.id, titel: auftrag.titel, von: auftrag.von, freigabe: auftrag.freigabe, kosten: auftrag.kosten, ...JSON.parse(auftrag.ergebnis) });
+      }
+      if (f[2] && req.method === 'POST') {
+        nurInhaber(k);
+        const ja = (await koerper(req)).ja === true;
+        if (s.auftrag(auftrag.id)!.freigabe !== 'offen') throw new Fehler(409, 'Darüber wurde schon entschieden.');
+        const grund = await sim.freigeben(auftrag, k, ja);
+        if (grund) throw new Fehler(409, grund);
+        return json(res, 200, { ok: true });
+      }
+    }
+    const ab = /^\/api\/agents\/(\d+)\/abbruch$/.exec(pfad);
+    if (ab && req.method === 'POST') { await koerper(req); await sim.abbrechen(holeAgent(ab[1]).id, k); return json(res, 200, { ok: true }); }
+    if (m && m[2] && req.method === 'GET') return json(res, 200, s.verlauf(holeAgent(m[1]).id));
+    if (m && !m[2] && req.method === 'PATCH') {
+      const a = holeAgent(m[1]), d = await koerper(req);
+      s.agentAendern(a.id, {
+        ...(d.aussehen !== undefined && { aussehen: aussehen(d.aussehen) }),
+        ...(d.vorname !== undefined && { vorname: text(d.vorname, 'Der Vorname', 30) }),
+        ...(d.nachname !== undefined && { nachname: text(d.nachname, 'Der Nachname', 30) }),
+        ...(d.rolle !== undefined && !a.leitung && { rolle: text(d.rolle, 'Die Rolle', 30) }),
+      });
+      senden('agent', agentAnsicht(s, s.agent(a.id)!));
+      return json(res, 200, { ok: true });
+    }
+    if (m && !m[2] && req.method === 'DELETE') {
+      nurInhaber(k);
+      const a = holeAgent(m[1]);
+      if (a.leitung) throw new Fehler(409, 'Der Teamleiter kann nicht entfernt werden.');
+      const laufend = s.laufende().filter(x => x.agent_id === a.id).map(x => x.id);
+      s.agentEntfernen(a.id);
+      sim.vergessen(a.id, laufend);
+      senden('agent_weg', { id: a.id });
+      return json(res, 200, { ok: true });
+    }
+    throw new Fehler(404, 'Nicht gefunden.');
+  }
+
+  function datei(res: http.ServerResponse, pfad: string) {
+    const ziel = path.join(o.oeffentlich, path.normalize(pfad));
+    const typ = TYPEN[path.extname(ziel)];
+    if (!ziel.startsWith(o.oeffentlich + path.sep) || !typ || !fs.existsSync(ziel)) throw new Fehler(404, 'Nicht gefunden.');
+    res.writeHead(200, { 'content-type': typ, 'cache-control': 'no-cache' });
+    res.end(fs.readFileSync(ziel));
+  }
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('content-security-policy',
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
+    res.setHeader('x-robots-tag', 'noindex, nofollow');
+    if (!o.lokal) res.setHeader('strict-transport-security', 'max-age=31536000');
+    try {
+      const host = req.headers.host ?? '';
+      const port = (server.address() as AddressInfo | null)?.port;
+      const erlaubt = o.lokal ? [`localhost:${port}`, `127.0.0.1:${port}`] : [o.host];
+      if (!erlaubt.includes(host)) throw new Fehler(421, 'Unbekannter Host.');
+      if (req.method !== 'GET' && req.headers.origin !== `${o.lokal ? 'http' : 'https'}://${host}`) throw new Fehler(403, 'Fremde Herkunft.');
+
+      let pfad: string;
+      try { pfad = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname); } catch { throw new Fehler(400, 'Ungültige Adresse.'); }
+      if (pfad === '/api/login' && req.method === 'POST') return await anmelden(req, res);
+
+      const t = token(req), k = t ? s.sitzung(t) : null;
+      if (pfad.startsWith('/api/')) {
+        if (!k) throw new Fehler(401, 'Bitte anmelden.');
+        return await api(req, res, pfad, k);
+      }
+      if (req.method !== 'GET') throw new Fehler(405, 'Nicht erlaubt.');
+      if (pfad === '/login') return datei(res, '/login.html');
+      if (!k && !OEFFENTLICH.has(pfad)) { res.writeHead(302, { location: '/login' }); return res.end(); }
+      return datei(res, pfad === '/' ? '/index.html' : pfad);
+    } catch (e) {
+      if (res.headersSent) return res.end();
+      if (e instanceof Fehler) return json(res, e.code, { fehler: e.message });
+      console.error(e);
+      return json(res, 500, { fehler: 'Interner Fehler.' });
+    }
+  });
+
+  return {
+    server, sim,
+    beenden: () => new Promise<void>(fertig => {
+      clearInterval(uhr); clearInterval(puls); sim.beenden();
+      for (const st of stroeme) st.res.end();
+      server.close(() => fertig());
+      server.closeAllConnections();
+    }),
+  };
+}
