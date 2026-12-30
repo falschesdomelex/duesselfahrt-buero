@@ -54,7 +54,7 @@ input:focus, select:focus, textarea:focus { border-color: #fff; outline: none; }
 .notaus::before { content: ""; width: 8px; height: 8px; margin-top: -3px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 12px 1px rgb(255 90 77 / .6); }
 .notaus:hover { background: var(--warn); border-color: var(--warn); color: #150302; } .notaus:hover::before { background: #150302; box-shadow: none; }
 .gestoppt .notaus { background: #fff; border-color: #fff; color: #0a0a0b; } .gestoppt .notaus::before { display: none; }
-.hinweisband { color: #dcdcdf; border-bottom: 1px solid var(--zart); padding: 10px 22px 7px; text-align: center; font-size: 14.5px; flex: none; }
+.hinweisband { color: #dcdcdf; border-bottom: 1px solid var(--zart); padding: 10px 22px 7px; text-align: center; font-size: 14.5px; flex: none; } .hinweisband .knopf { margin: -5px 0 -3px 14px; padding-block: 6px 4px; }
 .stopp { background: var(--warn); color: #150302; padding: 10px 22px 7px; text-align: center; font-weight: 660; flex: none; }
 
 /* ---- Halle */

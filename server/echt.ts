@@ -39,7 +39,7 @@ export class Echtbetrieb implements Betrieb {
 
   hinweis(): string {
     if (!this.verbunden) return 'Die Werkstatt ist gerade nicht erreichbar. Aufträge warten so lange.';
-    if (!this.schluessel) return `Noch ohne API-Guthaben: Aufträge werden hier gesammelt, ${this.inhaber()} bearbeitet sie vorerst selbst.`;
+    if (!this.schluessel) return `Noch ohne API-Guthaben: ${this.inhaber()} bestätigt jeden Auftrag und startet ihn dann mit Claude auf dem eigenen PC.`;
     if (Number(this.s.wert('kosten', '0')) >= Number(this.s.wert('limit', '20'))) return 'Das Monatslimit ist erreicht. Aufträge warten bis zum nächsten Monat.';
     return '';
   }
@@ -465,7 +465,7 @@ export class Echtbetrieb implements Betrieb {
       this.s.auftragNeu(kuerze(g.titel, 140), g.von, null, { art: 'selbst', gruppe: g.id });
       this.s.auftragStatus(g.id, 'laeuft', null);
       this.s.auftragStatus(this.s.kinder(id, 'selbst').at(-1)!.id, 'laeuft', null);
-      this.sage(this.s.leitung(), `${k.name} kümmert sich selbst um Auftrag #${g.id}.`, g.id);
+      this.sage(this.s.leitung(), `${k.name} hat Auftrag #${g.id} ${g.von === k.name ? 'übernommen' : 'bestätigt'}.`, g.id);
     } else if (!meins) return 'Dieser Auftrag ist gerade nicht bei dir.';
     else if (aktion === 'zurueck') {
       this.s.laufWeg(meins.id);

@@ -1,7 +1,9 @@
 import { Punkte, punkt, scheibe, welle, flug, ausZeichnung } from './punkte.js';
+import { einladungscode } from './uebergabe.js';
 
 const formen = [document.getElementById('form'), document.getElementById('einladung')];
 document.querySelectorAll('.wechsel').forEach(k => k.addEventListener('click', () => { for (const f of formen) f.hidden = !f.hidden; formen.find(f => !f.hidden).querySelector('input').focus(); }));
+if (einladungscode) { document.querySelector('.wechsel').click(); formen[1].elements.code.value = einladungscode; formen[1].elements.passwort.focus(); }
 const N = 5200, w = new Punkte(document.getElementById('wolke'), { anzahl: N, groesse: 2.3, streu: 90 });
 
 // ---------------------------------------------------------------- Bilder aus Punkten, jeweils 640 × 520
@@ -89,7 +91,7 @@ for (const form of formen) form.addEventListener('submit', async e => {
     }), d = await a.json();
     if (a.ok && neu) {
       const h = document.createElement('p'), k = document.createElement('button');
-      h.textContent = `Fertig. Dein Anmeldename ist „${d.konto}“. Merk ihn dir für das nächste Mal, zusammen mit deinem Passwort.`;
+      h.textContent = `Fertig. Dein Anmeldename ist „${d.name}“. Merk ihn dir für das nächste Mal, zusammen mit deinem Passwort.`;
       k.className = 'knopf haupt'; k.type = 'button'; k.textContent = 'Ins Büro'; k.addEventListener('click', hinein);
       form.replaceChildren(form.querySelector('h1'), h, k); k.focus();
       return;

@@ -102,7 +102,11 @@ export class Speicher {
   // ---- Konten und Sitzungen
   private konto(z: any): Konto | null { return z ? { ...z, aussehen: JSON.parse(z.aussehen) } : null; }
   konten(): Konto[] { return this.alle('select * from konten order by rolle').map(z => this.konto(z)!); }
-  kontoLogin(login: string) { return this.konto(this.eins('select * from konten where login = ?', login.trim().toLowerCase())); }
+  /** Der Anmeldename gilt, ersatzweise der angezeigte Name, wenn er eindeutig ist. */
+  kontoLogin(login: string) {
+    const l = login.trim().toLowerCase(), namen = this.konten().filter(k => k.name.toLowerCase() === l);
+    return this.konto(this.eins('select * from konten where login = ?', l)) ?? (namen.length === 1 ? namen[0] : undefined);
+  }
 
   /** Genau zwei Konten: je Rolle eines. Ein erneutes Anlegen ersetzt das bisherige und meldet es überall ab. */
   kontoSetzen(k: { login: string; name: string; rolle: KontoRolle; passwort: string; totp: string | null; test: boolean; aussehen: Aussehen }) {

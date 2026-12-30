@@ -1,0 +1,16 @@
+﻿Unser Büro: So kommst du hinein
+
+Einmal einrichten
+1. ZIP-Datei entpacken: Rechtsklick, "Alle extrahieren".
+2. "Büro öffnen" doppelklicken. Beim ersten Mal erscheint eine Zeile, die mit ssh-ed25519 beginnt.
+   Sie ist schon kopiert und nicht geheim. Schick sie an den Inhaber.
+   Warnt Windows vor der Datei: "Weitere Informationen", dann "Trotzdem ausführen".
+3. Warte, bis der Inhaber dich freigeschaltet hat und dir einen Einladungscode schickt.
+4. "Büro öffnen" noch einmal starten. Der Browser öffnet die Anmeldung.
+5. Auf "Ich habe einen Einladungscode" klicken, Code eingeben und ein eigenes Passwort festlegen.
+
+Danach jedes Mal
+1. "Büro öffnen" starten, das Fenster offen lassen und anmelden.
+2. Im Team-Chat schreiben, was am Spiel passieren soll. "Als Auftrag" bleibt eingeschaltet. Dann "Senden".
+3. Der Auftrag wartet auf Bestätigung. Unter "Einsicht" siehst du, wann daran gearbeitet wird.
+4. Ist er fertig, steht der Bericht im Team-Chat.

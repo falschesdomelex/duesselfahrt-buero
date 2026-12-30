@@ -33,11 +33,11 @@ API-Key, Zugangsdaten, Datenbank und Server-Adresse gehören nie in dieses Repos
 
 ## Ohne API-Key
 
-Beide können sofort Aufträge schicken, das Büro sammelt sie. Der Inhaber erledigt sie in seinen eigenen Claude-Sitzungen:
+Beide können sofort Aufträge schicken. Jeder wartet, bis der Inhaber ihn bestätigt:
 
-1. In „Einsicht“ beim Auftrag auf „Selbst bearbeiten“ klicken. Der Auftragstext ist dann kopiert.
-2. Den Text in eine Claude-Sitzung im Spielordner einfügen.
-3. Claude meldet das Ergebnis selbst zurück (siehe nächster Abschnitt), oder der Inhaber klickt auf „Erledigt melden“.
+1. In „Einsicht“ den Auftrag lesen und auf „Bestätigen“ klicken, oder auf „Ablehnen“.
+2. Die Claude-App öffnet sich mit dem fertigen Text (`claude://code/new`). Den Spielordner bestätigen und den Text absenden.
+3. Claude arbeitet auf dem PC des Inhabers und meldet das Ergebnis zurück (siehe nächster Abschnitt). Sonst „Erledigt melden“.
 
 Das Büro startet dabei nie von allein eine Sitzung über das Claude-Abo. Ein Abo ist nur für den eigenen Gebrauch, automatische
 Aufträge anderer brauchen einen API-Key. Sobald er eingetragen ist, übernimmt das Team die wartenden Aufträge.
@@ -72,6 +72,9 @@ Dateien mit Geheimnissen erscheinen als „geschützte Datei“. `node pc/einric
 Grenzen: 20 $ im Monat, 4 $ je Auftrag mit allen Teilaufgaben, 45 Minuten je Aufgabe.
 
 ## Eigene Konten
+
+Ohne öffentliche Adresse setzt der Inhaber sein Passwort mit `Meine Anmeldedaten.cmd` im Browser, der Partner mit seinem Einladungscode.
+Anmelden geht mit dem angezeigten Namen. Für den öffentlichen Betrieb gilt:
 
 `npm run konto -- inhaber` und `npm run konto -- partner` ersetzen das jeweilige Testkonto durch ein
 eigenes mit Passwort und Einmalcode. Es gibt immer höchstens ein Konto je Rolle.

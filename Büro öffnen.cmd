@@ -8,7 +8,8 @@ if not exist "%~dp0server.cmd" (
 )
 call "%~dp0server.cmd"
 echo Verbindung zum Büro wird aufgebaut. Dieses Fenster offen lassen, solange du im Büro bist.
-start "" cmd /c "timeout /t 3 >nul & start http://localhost:5410"
+rem Der Spielordner steht hinter dem #. Er bleibt im Browser und geht nicht an den Server.
+start "" /min powershell -NoProfile -Command "Start-Sleep 3; $p = (Resolve-Path -LiteralPath $env:SPIEL -ErrorAction SilentlyContinue).Path; Start-Process ('http://localhost:5410/#spiel=' + [uri]::EscapeDataString([string]$p))"
 ssh -i "%BUERO_SCHLUESSEL%" -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -N -L 127.0.0.1:5410:127.0.0.1:5410 %BUERO_SERVER%
 echo.
 echo Die Verbindung wurde beendet. Falls das Büro schon in einem anderen Fenster offen ist, dieses hier schließen.

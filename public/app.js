@@ -1,6 +1,7 @@
 import { setzeOptionen, kopfbild, ganzesBild, bilddatei } from './figur.js';
 import { VORLAGEN, agentRaum, chefRaum, leitungRaum } from './raum.js';
 import { Punkte, punkt, welle, wellenhoehe, ausZeichnung } from './punkte.js';
+import { spielordner } from './uebergabe.js';
 
 const $ = id => document.getElementById(id);
 const STATUS = { arbeitet: 'Arbeitet', wartet: 'Wartet', fertig: 'Fertig', fehler: 'Fehler' };
@@ -270,10 +271,12 @@ function zeigeKopf() {
 }
 const dollar = n => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 const diffBild = zeilen => el('pre', { class: 'diff' }, zeilen.map(([art, t]) => el('span', { class: { '+': 'plus', '-': 'minus', '@': 'dateikopf' }[art] ?? '' }, art === '@' ? `${t}\n` : `${art} ${t}\n`)));
-/** Der Inhaber erledigt einen Auftrag in seiner eigenen Claude-Sitzung: nehmen, Text mitnehmen, Ergebnis berichten. */
+/** Ohne API-Key bestätigt der Inhaber jeden Auftrag. Dann öffnet sich Claude auf seinem PC mit dem fertigen Text, absenden muss er ihn selbst. */
 const kopiere = async (text, meldung) => { try { await navigator.clipboard.writeText(text); melde(meldung); } catch { oeffne(el('div', {}, el('h2', {}, 'Bitte kopieren'), el('textarea', { rows: 9, readonly: true, class: 'breit' }, text), el('div', { class: 'aktionen' }, schliessen()))); } };
 const auftragstext = g => `Büro-Auftrag #${g.id} von ${g.von}:\n\n${g.titel}\n\nBitte setz das im Spiel um, probiere es aus und fass am Ende kurz zusammen, was sich geändert hat.`;
 const mitnehmen = g => kopiere(auftragstext(g), 'Kopiert. Füge den Text jetzt in eine Claude-Sitzung im Spielordner ein.');
+const claudeLink = g => `claude://code/new?q=${encodeURIComponent(auftragstext(g))}${spielordner() ? `&folder=${encodeURIComponent(spielordner())}` : ''}`;
+const oeffneClaude = g => { location.href = claudeLink(g); melde(spielordner() ? 'Claude öffnet sich. Ordner bestätigen und den Text absenden.' : 'Claude öffnet sich. Spielordner wählen und den Text absenden.'); };
 const selbst = (g, aktion, bericht) => anfrage(`/api/auftraege/${g.id}/selbst`, 'POST', { aktion, bericht });
 const berichtDialog = g => {
   const text = el('textarea', { rows: 5, maxlength: 2000, required: true, class: 'breit', placeholder: 'Zum Beispiel: Die Hupe ist lauter und klingt tiefer.' });
@@ -298,11 +301,11 @@ function auftragsBild(g) {
         el('span', {}, x.titel, el('small', {}, [wer ? voll(wer) : 'Nicht zugeteilt', { offen: x.warum.replace(/^Wartet/, 'wartet') || 'als Nächstes', laeuft: 'arbeitet daran', fertig: 'fertig', fehler: 'nicht fertig geworden' }[x.status]].join(', '))));
     })),
     el('div', { class: 'aktionen' },
-      meins && g.frei && el('button', { class: z.hinweis ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => versuche(async () => { await selbst(g, 'nimm'); await mitnehmen(g); }) }, 'Selbst bearbeiten'),
-      meins && g.selbst && [el('button', { class: 'knopf haupt', type: 'button', onclick: () => berichtDialog(g) }, 'Erledigt melden'), el('button', { class: 'knopf', type: 'button', onclick: () => mitnehmen(g) }, 'Text kopieren'),
-        el('button', { class: 'knopf leise', type: 'button', onclick: () => versuche(() => selbst(g, 'zurueck')) }, 'Ans Team zurück')],
+      meins && g.frei && el('button', { class: z.hinweis ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => versuche(async () => { await selbst(g, 'nimm'); oeffneClaude(g); }) }, !z.hinweis ? 'Selbst bearbeiten' : g.von === z.ich.name ? 'Mit Claude starten' : 'Bestätigen'),
+      meins && g.selbst && [el('button', { class: 'knopf', type: 'button', onclick: () => oeffneClaude(g) }, 'Claude noch einmal öffnen'), el('button', { class: 'knopf', type: 'button', onclick: () => berichtDialog(g) }, 'Erledigt melden'),
+        el('button', { class: 'knopf leise', type: 'button', onclick: () => mitnehmen(g) }, 'Text kopieren'), el('button', { class: 'knopf leise', type: 'button', onclick: () => versuche(() => selbst(g, 'zurueck')) }, 'Zurücklegen')],
       g.ergebnis && el('button', { class: g.freigabe === 'offen' ? 'knopf haupt' : 'knopf', type: 'button', onclick: () => ergebnisDialog(g.id) }, 'Ergebnis ansehen'),
-      g.aktiv && el('button', { class: 'knopf leise', type: 'button', onclick: () => frage(`Auftrag #${g.id} abbrechen?`, 'Alle Aufgaben dazu werden beendet. Vom bisherigen Ergebnis wird nichts übernommen.', 'Auftrag abbrechen', () => anfrage(`/api/auftraege/${g.id}/abbruch`, 'POST', {})) }, 'Abbrechen')));
+      g.aktiv && el('button', { class: 'knopf leise', type: 'button', onclick: () => frage(`Auftrag #${g.id} abbrechen?`, 'Alle Aufgaben dazu werden beendet. Vom bisherigen Ergebnis wird nichts übernommen.', 'Auftrag abbrechen', () => anfrage(`/api/auftraege/${g.id}/abbruch`, 'POST', {})) }, meins && z.hinweis && g.frei && g.von !== z.ich.name ? 'Ablehnen' : 'Abbrechen')));
 }
 const FREIGABE = { offen: 'Wartet auf Freigabe', uebernommen: 'Übernommen', verworfen: 'Nicht übernommen' };
 
@@ -525,7 +528,7 @@ $('kosten').addEventListener('click', kostenDialog);
 function kontoDialog() {
   const alt = el('input', { type: 'password', autocomplete: 'current-password', required: true }), neu = el('input', { type: 'password', autocomplete: 'new-password', minlength: 10, required: true }), partner = z.chefs.find(c => c.rolle === 'partner');
   const einladung = el('div', { class: 'einladung' });
-  oeffne(el('div', { class: 'konto' }, el('h2', {}, 'Dein Konto'), el('p', { class: 'von' }, `${z.ich.name}, ${z.ich.rolle === 'inhaber' ? 'Inhaber' : 'Partner'}. Anmeldename: ${z.ich.login}`),
+  oeffne(el('div', { class: 'konto' }, el('h2', {}, 'Dein Konto'), el('p', { class: 'von' }, `${z.ich.name}, ${z.ich.rolle === 'inhaber' ? 'Inhaber' : 'Partner'}. Anmeldename: ${z.ich.name}`),
     el('form', { onsubmit: e => { e.preventDefault(); versuche(async () => { await anfrage('/api/passwort', 'POST', { alt: alt.value, neu: neu.value }); $('dialog').close(); melde('Passwort geändert. Andere Geräte sind abgemeldet.'); }); } },
       el('h3', {}, 'Passwort ändern'), el('div', { class: 'felder' }, el('label', { class: 'feld' }, 'Bisheriges Passwort', alt), el('label', { class: 'feld' }, 'Neues Passwort (mindestens 10 Zeichen)', neu)), el('button', { class: 'knopf', type: 'submit' }, 'Passwort speichern')),
     z.ich.rolle === 'inhaber' && el('section', {}, el('h3', {}, `${partner?.name ?? 'Partner'} einladen`), el('p', { class: 'von' }, 'Der Code gilt einmal und sieben Tage. Damit setzt dein Partner sein eigenes Passwort, das bisherige gilt dann nicht mehr.'), einladung,
@@ -539,6 +542,8 @@ $('konto').addEventListener('click', kontoDialog);
 function zeigeTitel() {
   const n = z.ich.rolle === 'inhaber' ? z.auftraege.filter(g => g.freigabe === 'offen' || (z.hinweis && g.frei)).length : 0;
   document.title = n ? `(${n}) Unser Büro` : 'Unser Büro';
+  const b = z.ich.rolle === 'inhaber' && z.hinweis ? z.auftraege.filter(g => g.frei && g.von !== z.ich.name).length : 0;
+  $('hinweis').replaceChildren(...(b ? [`${b === 1 ? 'Ein Auftrag wartet' : `${b} Aufträge warten`} auf deine Bestätigung.`, el('button', { class: 'knopf haupt', type: 'button', onclick: () => { if (gewaehlt != null) waehle(null); document.body.querySelector('.unten [data-ziel=seite]')?.click(); zeigeReiter('einsicht'); } }, 'Ansehen')] : [z.hinweis]));
 }
 const kosten = {};
 function zeigeKosten() {
@@ -549,7 +554,7 @@ function zeigeKosten() {
 function zeigeBetrieb() {
   $('testhinweis').hidden = !z.testbetrieb;
   $('hinweis').hidden = !z.hinweis;
-  $('hinweis').textContent = z.hinweis;
+
   zeigeTitel();
 }
 function zeigeNotaus(von) {

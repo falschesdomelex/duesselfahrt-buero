@@ -11,7 +11,7 @@ import { hashPasswort, tokenHash } from '../server/auth.ts';
 import { zufallsAussehen } from '../server/aussehen.ts';
 import { kalendertag, Speicher } from '../server/speicher.ts';
 import { Echtbetrieb, ersteBesetzung } from '../server/echt.ts';
-import { erstelleApp } from '../server/app.ts';
+import { erstelleApp, neueEinladung } from '../server/app.ts';
 import { Sitzungen } from '../server/sitzungen.ts';
 // @ts-ignore
 import { uebersetze } from '../pc/melden.mjs';
@@ -55,7 +55,7 @@ after(async () => { await app.beenden(); w.strom?.end(); falsch.close(); falsch.
 test('Ohne API-Key: Partner gibt Auftrag, Inhaber erledigt ihn selbst, nichts startet von allein', async () => {
   const id = await auftrag('Hupe lauter machen');
   let g = await finde(id, 'partner');
-  assert.equal(g.von, 'Kim'); assert.equal(g.stand, 'Notiert'); assert.equal(g.frei, true);
+  assert.equal(g.von, 'Kim'); assert.equal(g.stand, 'Wartet auf Bestätigung'); assert.equal(g.frei, true);
   assert.equal(await selbst('partner', id, 'nimm'), 403);
   assert.equal(await selbst('inhaber', id, 'fertig', 'x'), 409);
   assert.equal(await selbst('inhaber', id, 'nimm'), 200);
@@ -162,6 +162,19 @@ test('Dateien: gepackt, mit Prüfmarke, Bibliothek nur nach Anmeldung', async ()
   assert.equal(r.status, 200); assert.equal(r.headers.get('content-encoding'), 'gzip');
   assert.equal((await ruf('inhaber', '/three.core.min.js', 'GET', undefined, { 'if-none-match': r.headers.get('etag')! })).status, 304);
   assert.equal((await ruf('', '/three.core.min.js')).status, 302);
+});
+
+test('Inhaber: eigenes Passwort per Einmal-Code, Anmeldung mit dem Namen', async () => {
+  const loese = (code: string) => ruf('', '/api/einloesen', 'POST', { code, passwort: 'inhaber-passwort' });
+  assert.equal((await loese(neueEinladung(s, 'inhaber', -1))).status, 401); // abgelaufen
+  const code = neueEinladung(s, 'inhaber', 60_000), r = await loese(code);
+  assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true, konto: 'inhaber', name: 'Alex' });
+  assert.equal((await loese(code)).status, 401);
+  assert.equal((await ruf('partner', '/api/zustand')).status, 200); // der Partner bleibt angemeldet
+  cookie.inhaber = r.headers.get('set-cookie')!.split(';')[0];
+  const an = (konto: string) => ruf('', '/api/login', 'POST', { konto, passwort: 'inhaber-passwort' });
+  assert.equal((await an('ALEX')).status, 200); assert.equal((await an('inhaber')).status, 200); assert.equal((await an('Kim')).status, 401);
+  assert.equal((await zustand()).ich.rolle, 'inhaber');
 });
 
 test('Einladung: Partner setzt sein Passwort selbst, der Code gilt einmal', async () => {

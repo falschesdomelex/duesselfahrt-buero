@@ -10,14 +10,14 @@ import { begonnen } from './echt.ts';
 import { Sitzungen } from './sitzungen.ts';
 import { HERKUENFTE, OPTIONEN, pruefeAussehen, zufallsAussehen, zufallsName } from './aussehen.ts';
 import { ROLLEN, Simulation, type Ausgang, type Betrieb } from './simulation.ts';
-import type { Agent, Auftrag, Konto, Speicher } from './speicher.ts';
+import type { Agent, Auftrag, Konto, KontoRolle, Speicher } from './speicher.ts';
 
 const SITZUNG_MS = 7 * 24 * 3600_000;
 const TYPEN: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
 };
-const OEFFENTLICH = new Set(['/login.html', '/login.js', '/stil.css', '/punkte.js', '/schrift.woff2', '/schrift-ext.woff2', '/icon.svg']);
+const OEFFENTLICH = new Set(['/login.html', '/login.js', '/stil.css', '/punkte.js', '/uebergabe.js', '/schrift.woff2', '/schrift-ext.woff2', '/icon.svg']);
 
 class Fehler extends Error {
   code: number;
@@ -56,7 +56,7 @@ export function auftragAnsicht(s: Speicher, g: Auftrag, ruht = false) {
   const kinder = s.kinder(g.id), letzter = kinder.at(-1), aktiv = g.status === 'offen' || g.status === 'laeuft';
   const frei = aktiv && !kinder.some(begonnen), eigen = kinder.find(k => k.art === 'selbst');
   const stand = !aktiv ? { offen: 'Wartet auf Freigabe', uebernommen: 'Übernommen', verworfen: 'Nicht übernommen', '': g.status === 'fertig' ? 'Erledigt' : 'Nicht abgeschlossen' }[g.freigabe]
-    : eigen ? `Bei ${s.konten().find(k => k.rolle === 'inhaber')?.name} in Arbeit` : ruht && frei ? 'Notiert' : !letzter ? 'Wartet auf ein Team' : letzter.art === 'pruefung' ? (letzter.status === 'laeuft' ? 'Wird geprüft' : 'Wartet auf die Prüfung')
+    : eigen ? `Bei ${s.konten().find(k => k.rolle === 'inhaber')?.name} in Arbeit` : ruht && frei ? (g.von === s.konten().find(k => k.rolle === 'inhaber')?.name ? 'Bereit zum Start' : 'Wartet auf Bestätigung') : !letzter ? 'Wartet auf ein Team' : letzter.art === 'pruefung' ? (letzter.status === 'laeuft' ? 'Wird geprüft' : 'Wartet auf die Prüfung')
       : letzter.art === 'plan' ? (letzter.status === 'laeuft' ? 'Wird geplant' : 'Wartet auf den Teamleiter') : kinder.some(k => k.art === 'arbeit' && k.status === 'laeuft') ? 'In Arbeit' : 'Wartet';
   return {
     id: g.id, titel: g.titel, von: g.von, status: g.status, aktiv, stand, freigabe: g.freigabe, kosten: g.kosten, ergebnis: !!g.ergebnis && g.freigabe !== '',
@@ -64,6 +64,14 @@ export function auftragAnsicht(s: Speicher, g: Auftrag, ruht = false) {
     frei, selbst: aktiv && !!eigen, bericht: eigen?.bericht ?? '',
     aufgaben: kinder.filter(k => k.art === 'arbeit').map(k => ({ id: k.id, titel: k.titel, agent: k.agent_id, status: k.status, warum: k.status === 'offen' ? k.warum : '' })),
   };
+}
+
+const EINLADUNG: Record<KontoRolle, string> = { partner: 'einladung', inhaber: 'einladung_inhaber' };
+/** Erstellt einen Einmal-Code. Gespeichert wird nur sein Prüfwert. */
+export function neueEinladung(s: Speicher, rolle: KontoRolle, dauer: number) {
+  const code = Array.from({ length: 16 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[randomInt(32)]).join('');
+  s.wertSetzen(EINLADUNG[rolle], `${tokenHash(code)}:${Date.now() + dauer}`);
+  return code.match(/.{4}/g)!.join('-');
 }
 
 export function erstelleApp(o: AppOptionen) {
@@ -148,19 +156,20 @@ export function erstelleApp(o: AppOptionen) {
   /** Nach einem neuen Passwort: überall abmelden, nur hier angemeldet bleiben. */
   function neuAngemeldet(res: http.ServerResponse, k: Konto) {
     for (const st of stroeme) if (st.konto === k.id) st.res.end();
-    json(res, 200, { ok: true, konto: k.login }, { 'set-cookie': cookie(s.sitzungNeu(k.id, SITZUNG_MS), SITZUNG_MS / 1000) });
+    json(res, 200, { ok: true, konto: k.login, name: k.name }, { 'set-cookie': cookie(s.sitzungNeu(k.id, SITZUNG_MS), SITZUNG_MS / 1000) });
   }
-  /** Der Partner setzt mit dem Einladungscode sein eigenes Passwort. Der Code gilt einmal und sieben Tage lang. */
+  /** Mit dem Einladungscode setzt jemand sein eigenes Passwort. Der Code gilt einmal. */
   async function einloesen(req: http.IncomingMessage, res: http.ServerResponse) {
     const d = await koerper(req), wer = `code:${absender(req)}`, warte = sperre.wartezeit(wer);
     if (warte) throw new Fehler(429, `Zu viele Versuche. Bitte ${warte} Sekunden warten.`);
-    const [hash, bis] = s.wert('einladung', ':0').split(':'), k = s.konten().find(x => x.rolle === 'partner');
-    if (!k || !hash || Date.now() > Number(bis) || !gleich(hash, String(d.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40))) {
+    const code = String(d.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40);
+    const k = s.konten().find(x => { const [hash, bis] = s.wert(EINLADUNG[x.rolle], ':0').split(':'); return !!hash && Date.now() <= Number(bis) && gleich(hash, code); });
+    if (!k) {
       sperre.fehlschlag(wer);
       throw new Fehler(401, 'Der Einladungscode stimmt nicht oder ist abgelaufen.');
     }
     s.kontoPasswort(k.id, passwortNeu(d.passwort));
-    s.wertSetzen('einladung', ':0');
+    s.wertSetzen(EINLADUNG[k.rolle], ':0');
     sperre.erfolg(wer);
     neuAngemeldet(res, k);
   }
@@ -237,9 +246,7 @@ export function erstelleApp(o: AppOptionen) {
       await koerper(req);
       nurInhaber(k);
       if (!o.lokal) throw new Fehler(409, 'Im öffentlichen Betrieb braucht jedes Konto einen Einmalcode. Bitte auf dem Server einrichten: npm run konto -- partner');
-      const code = Array.from({ length: 16 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[randomInt(32)]).join('');
-      s.wertSetzen('einladung', `${tokenHash(code)}:${Date.now() + SITZUNG_MS}`);
-      return json(res, 200, { code: code.match(/.{4}/g)!.join('-') });
+      return json(res, 200, { code: neueEinladung(s, 'partner', SITZUNG_MS) });
     }
     const eigen = /^\/api\/auftraege\/(\d+)\/selbst$/.exec(pfad);
     if (eigen && req.method === 'POST') {
