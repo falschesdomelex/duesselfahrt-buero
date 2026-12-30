@@ -113,6 +113,8 @@ export class Punkte {
     this.#an();
   }
 
+  /** Nach einer Pause geht es hier weiter. */
+  weiter() { this.#an(); }
   #an() {
     if (!this.ok || this.pause || this.#laeuft || !this.#sichtbar || document.hidden) return;
     this.#laeuft = true;
@@ -167,6 +169,41 @@ export class Punkte {
     }
     return l;
   }
+}
+
+/** Kleine Wolke für das Porträt. Sie rechnet selbst: Eine weitere Fläche auf der Grafikkarte anzufordern, hielte die Seite an. */
+export class Gesicht {
+  #a; #b; #jetzt; #s; #beginn = 0; #dauer = 1; #laeuft = false; pause = true;
+  constructor(leinwand, anzahl, streu) {
+    Object.assign(this, { leinwand, anzahl, streu, g: leinwand.getContext('2d') });
+    this.#a = new Float32Array(anzahl * 3); this.#b = new Float32Array(anzahl * 3); this.#jetzt = new Float32Array(anzahl * 3);
+    this.#s = Float32Array.from({ length: anzahl }, Math.random);
+  }
+  /** Merkt sich die Form, ohne etwas zu zeigen. */
+  setze(form, masz) { this.#lies(form, masz); this.#jetzt.set(this.#b); }
+  zu(form, masz, dauer) { this.#a.set(this.#jetzt); this.#lies(form, masz); this.#beginn = performance.now(); this.#dauer = dauer * 1000; this.pause = false; this.#an(); }
+  #lies({ p, h }, masz) { for (let i = 0; i < this.anzahl; i++) { this.#b[i * 3] = p[i * 3] * masz; this.#b[i * 3 + 1] = p[i * 3 + 1] * masz; this.#b[i * 3 + 2] = h[i]; } }
+  #an() { if (this.#laeuft || this.pause) return; this.#laeuft = true; requestAnimationFrame(this.#bild); }
+  #bild = zeit => {
+    this.#laeuft = false;
+    const l = this.leinwand, dpr = Math.min(2, devicePixelRatio || 1), b = Math.round(l.clientWidth * dpr), t = klemme((zeit - this.#beginn) / this.#dauer), uhr = zeit / 1000;
+    if (this.pause || !b) return;
+    if (l.width !== b) l.width = l.height = b;
+    const bild = this.g.createImageData(b, b), d = bild.data, gross = Math.max(1, Math.round(1.1 * dpr)), a = this.#a, z = this.#b, j = this.#jetzt;
+    for (let i = 0; i < this.anzahl; i++) {
+      const s = this.#s[i], k = weich(klemme(t * 1.45 - s * .45)), e = Math.sin(k * Math.PI) * this.streu, q = i * 3;
+      let x = a[q] + (z[q] - a[q]) * k, y = a[q + 1] + (z[q + 1] - a[q + 1]) * k;
+      x += e * Math.sin(s * 91 + y * .02); y += e * Math.cos(s * 57 + x * .02);
+      const h = j[q + 2] = a[q + 2] + (z[q + 2] - a[q + 2]) * k; j[q] = x; j[q + 1] = y;
+      const px = Math.round((x + .9 * Math.sin(uhr * .7 + s * 40)) * dpr + b / 2), py = Math.round((y + .9 * Math.cos(uhr * .6 + s * 70)) * dpr + b / 2);
+      for (let v = 0; v < gross; v++) for (let u = 0; u < gross; u++) {
+        if (px + u < 0 || px + u >= b || py + v < 0 || py + v >= b) continue;
+        const o = ((py + v) * b + px + u) * 4; d[o] = d[o + 1] = d[o + 2] = 255; d[o + 3] += h * 215;
+      }
+    }
+    this.g.putImageData(bild, 0, 0);
+    this.#an();
+  };
 }
 
 // ---------------------------------------------------------------- Formen

@@ -4,6 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#08080a"><title>Unser Büro</title>
 <link rel="icon" href="/icon.svg"><link rel="preload" href="/schrift.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/stil.css">
+<link rel="modulepreload" href="/figur.js"><link rel="modulepreload" href="/raum.js"><link rel="modulepreload" href="/punkte.js"><link rel="modulepreload" href="/uebergabe.js">
+<link rel="modulepreload" href="/buero3d.js"><link rel="modulepreload" href="/bauteile3d.js"><link rel="modulepreload" href="/three.module.min.js"><link rel="modulepreload" href="/three.core.min.js">
 </head>
 <body class="eintritt" data-ansicht="buero" data-bild="3d">
 <div id="vorlagen"></div>
@@ -19,7 +21,8 @@
 <div class="stopp" id="stopp" role="status" hidden></div>
 <div class="hinweisband" id="hinweis" role="status" hidden></div>
 <div class="haupt">
-  <div class="raum3d" id="raum3d">
+  <div class="raum3d laedt" id="raum3d">
+    <p class="lader" role="status"><i></i>Büro wird aufgebaut</p>
     <canvas tabindex="0" aria-label="Büro in 3D. Pfeiltasten verschieben, Plus und Minus ändern den Abstand."></canvas>
     <div class="schilder"></div>
     <div class="stand3d" id="stand3d"></div>

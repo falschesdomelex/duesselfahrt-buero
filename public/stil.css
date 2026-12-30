@@ -80,6 +80,10 @@ input:focus, select:focus, textarea:focus { border-color: #fff; outline: none; }
 body[data-bild="2d"] .raum3d, body[data-bild="3d"] .halle { display: none; }
 .raum3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline-offset: -3px; }
 .schilder { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.raum3d > :is(canvas, .schilder, .werkzeuge) { transition: opacity .7s ease; } .laedt > :is(canvas, .schilder, .werkzeuge) { opacity: 0; visibility: hidden; }
+.lader { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; display: grid; justify-items: center; gap: 20px; color: var(--leise); font-size: 14.5px; transition: opacity .4s, visibility .4s; } .raum3d:not(.laedt) > .lader { opacity: 0; visibility: hidden; }
+.lader i { width: 62px; height: 62px; border-radius: 50%; border: 1.5px dotted rgb(255 255 255 / .4); position: relative; animation: kreisen 1.8s linear infinite; } .lader i::after { content: ""; position: absolute; left: 50%; top: -5px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #fff; box-shadow: var(--schein); }
+@keyframes kreisen { to { transform: rotate(1turn); } }
 .schild3d { position: absolute; left: 0; top: 0; pointer-events: auto; display: grid; grid-template-columns: auto minmax(0, auto) minmax(0, 1fr); column-gap: 8px; align-items: baseline; width: max-content; text-align: left; padding: 7px 13px 4px; border: 1px solid rgb(255 255 255 / .2); border-radius: 11px; background: rgb(10 10 12 / .8); font-size: 14px; line-height: 1.32; transition: border-color .25s, background .25s, opacity .3s, color .25s; will-change: transform; }
 .schild3d:hover, .schild3d.gewaehlt { border-color: #fff; background: #0c0c0e; z-index: 2; }
 .schild3d.weg { visibility: hidden; opacity: 0; }
@@ -89,8 +93,8 @@ body[data-bild="2d"] .raum3d, body[data-bild="3d"] .halle { display: none; }
 .schild3d:is([data-status=arbeitet], [data-status=da]) i { background: #fff; border-color: #fff; box-shadow: var(--schein); } .schild3d[data-status=arbeitet] i { animation: atmet 1.6s ease-in-out infinite; }
 .schild3d[data-status=fertig] i { background: #fff; border-color: #fff; } .schild3d[data-status=fehler] i { background: var(--warn); border-color: var(--warn); } .schild3d[data-status=fehler] .zeile { color: var(--warn); }
 .schild3d:is([data-status=wartet], [data-status=aus]) .zeile { color: var(--leise); }
-.schild3d[data-fein=klein] .rolle, .schild3d[data-fein=winzig] :is(.rolle, .zeile) { display: none; } .schild3d[data-fein=klein] b { grid-column: 2 / -1; } .schild3d[data-fein=winzig] { display: flex; align-items: center; font-size: 12.5px; padding: 5px 9px 2px; column-gap: 6px; }
-.schild3d.frei { border-style: dashed; } .schild3d.frei :is(i, span) { display: none; } .schild3d.frei b { grid-column: 1 / -1; overflow: visible; }
+.schild3d[data-fein=klein] .rolle, .schild3d[data-fein=winzig] :is(.rolle, .zeile) { display: none; } .schild3d[data-fein=klein] b { grid-column: 2 / -1; } .schild3d[data-fein=winzig] { display: flex; align-items: center; font-size: 12px; padding: 4px 6px 1px; column-gap: 4px; } .schild3d[data-fein=winzig] i { flex: none; width: 6px; height: 6px; border-width: 1px; }
+.schild3d.frei { border-style: dashed; } .schild3d.frei :is(i, span) { display: none; } .schild3d.frei b { grid-column: 1 / -1; overflow: visible; } .schild3d.frei[data-fein=winzig] { padding-inline: 10px; }
 .gestoppt .schild3d:not([data-art=chef]) { opacity: .6; }
 .stand3d { position: absolute; left: 24px; bottom: 18px; pointer-events: none; } .stand3d .tafel { gap: 22px; } .stand3d .tafel dd { font-size: 30px; } .stand3d .tafel dt { font-size: 13px; }
 .werkzeuge { position: absolute; right: 20px; bottom: 18px; display: flex; gap: 9px; align-items: center; } .werkzeuge .knopf { background: rgb(10 10 12 / .82); } .werkzeuge .knopf:hover { background: #232327; }
@@ -247,7 +251,7 @@ button.kosten { background: none; border: 0; padding: 6px 0; text-align: left; c
 .tuer[hidden] { display: none; } .tuer .wechsel { font-size: 14.5px; font-weight: 600; padding: 6px 0 3px; margin-top: -8px; }
 
 /* ---- Dialoge */
-dialog { background: #0d0d0f; color: var(--text); border: 1px solid var(--linie); border-radius: 20px; padding: 28px; width: min(780px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); opacity: 0; transform: translateY(18px) scale(.985); transition: opacity .3s, transform .45s var(--sanft), overlay .3s allow-discrete, display .3s allow-discrete; }
+dialog { background: #0d0d0f; color: var(--text); border: 1px solid var(--linie); border-radius: 20px; clip-path: inset(0 round 20px); padding: 28px; width: min(780px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); opacity: 0; transform: translateY(18px) scale(.985); transition: opacity .3s, transform .45s var(--sanft), overlay .3s allow-discrete, display .3s allow-discrete; }
 dialog[open] { opacity: 1; transform: none; }
 @starting-style { dialog[open] { opacity: 0; transform: translateY(18px) scale(.985); } dialog[open]::backdrop { opacity: 0; } }
 dialog:has(.frage) { width: min(440px, calc(100vw - 24px)); }
@@ -258,10 +262,10 @@ dialog h2 { font-size: 27px; line-height: 1.15; margin-bottom: 14px; } dialog .a
 .vorschau { border: 1px solid var(--linie); background: radial-gradient(circle at 50% 40%, #2c2c31, #111114 75%); border-radius: 14px; overflow: hidden; padding: 12px 12px 0; } .vorschau svg { display: block; width: 100%; height: auto; }
 .felder, .merkmale { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; } .felder { margin-bottom: 16px; }
 .feld { display: grid; gap: 5px; color: var(--leise); font-size: 14px; align-content: start; } .feld input, .feld select { color: #fff; font-size: 15.5px; width: 100%; min-width: 0; }
-.farben { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; align-content: start; min-width: 0; } .farben legend { color: var(--leise); font-size: 14px; padding: 0; margin-bottom: 5px; }
+.farben { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 6px; align-content: start; min-width: 0; } .farben legend { color: var(--leise); font-size: 14px; padding: 0; margin-bottom: 5px; }
 .farben input { appearance: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgb(255 255 255 / .35); background: var(--farbe); cursor: pointer; margin: 0; }
 .farben input:checked { box-shadow: 0 0 0 3px #0d0d0f, 0 0 0 4.5px #fff; }
-.meldung { position: fixed; left: 50%; bottom: 30px; transform: translate(-50%, 20px); background: #fff; color: #0a0a0b; font-weight: 600; border-radius: 99px; padding: 13px 24px 10px; opacity: 0; pointer-events: none; transition: opacity .3s, transform .45s var(--sanft); z-index: 5; max-width: calc(100vw - 30px); }
+.meldung { position: fixed; left: 50%; bottom: 78px; transform: translate(-50%, 20px); background: #fff; color: #0a0a0b; font-weight: 600; border-radius: 99px; padding: 13px 24px 10px; opacity: 0; pointer-events: none; transition: opacity .3s, transform .45s var(--sanft); z-index: 5; max-width: calc(100vw - 30px); }
 .meldung.da { opacity: 1; transform: translate(-50%, 0); }
 .unten { display: none; }
 
@@ -291,7 +295,7 @@ dialog h2 { font-size: 27px; line-height: 1.15; margin-bottom: 14px; } dialog .a
 }
 @media (max-width: 860px) {
   #abmelden { display: none; }
-  .leiste { gap: 10px 12px; padding: 11px 16px; flex-wrap: wrap; } .testhinweis { order: 5; } .kosten { order: 6; flex: 1 0 100%; } .marke { flex: 1; } .leiste .knopf { padding: 8px 13px 5px; font-size: 14.5px; } .leiste .leise { padding-inline: 4px 0; } .grosszahl strong { font-size: 36px; }
+  .leiste { gap: 10px 12px; padding: 11px 16px; flex-wrap: wrap; } .testhinweis { order: 5; } .kosten { order: 6; flex: 1 0 200px; } .marke { flex: 1; } .leiste .knopf { padding: 8px 13px 5px; font-size: 14.5px; } .leiste .leise { padding-inline: 4px 0; } .grosszahl strong { font-size: 33px; }
   .haupt { display: block; position: relative; } .halle, .seite, .raum3d { position: absolute; inset: 0; } .seite { border: 0; }
   body[data-ansicht=buero] .seite, body[data-ansicht=seite] :is(.halle, .raum3d) { display: none; }
   .stand3d { display: none; } .werkzeuge { right: 12px; left: 12px; bottom: 12px; justify-content: flex-end; flex-wrap: wrap; } .schild3d { font-size: 13px; padding: 6px 10px 3px; } .schild3d .zeile { font-size: 12.5px; }
@@ -301,6 +305,8 @@ dialog h2 { font-size: 27px; line-height: 1.15; margin-bottom: 14px; } dialog .a
   .unten { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--linie); flex: none; }
   .unten button { background: none; border: 0; padding: 16px 13px 12px; color: var(--leise); font-weight: 600; } .unten [aria-pressed=true] { color: #fff; }
   .meldung { bottom: 76px; }
+  .seite > .kopf { padding: 12px 18px 10px; gap: 10px; } .person { grid-template-columns: minmax(0, 1fr) 84px; } .portraet { width: 84px; height: 84px; } .laune { display: none; } .karte { padding-top: 10px; } .was { -webkit-line-clamp: 2; }
+  .eingabe { padding-block: 12px 14px; gap: 9px; } .nachrichten { padding-block: 14px; }
   .anmeldung main { align-items: end; padding: min(44dvh, 330px) 26px 34px; } .tuer { width: min(420px, 100%); margin-inline: auto; gap: 19px; } .tuer h1 { margin-bottom: 4px; }
 }
 @media (max-width: 560px) {

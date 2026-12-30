@@ -25,7 +25,8 @@ export class Buero3D {
     this.haus = new T.Group(); this.umgebung = new T.Group(); this.szene.add(this.haus, this.umgebung);
     this.sicht = { az: -0.95, neig: 0.75, d: 70, z: new T.Vector3(0, -2, 0) };
     this.ziel = { az: -0.3, neig: 0.47, d: 40, z: new T.Vector3(0, -3, 0) };
-    this.maus = [0, 0]; this.fokus = null; this.frei = false; this.takte = [];
+    this.maus = [0, 0]; this.fokus = null; this.frei = false; this.takte = []; this.gut = 0; this.geduld = 5; this.beruehrt = -1e9;
+    for (const art of ['pointermove', 'pointerdown', 'wheel', 'keydown']) kasten.addEventListener(art, () => { this.beruehrt = performance.now(); }, { passive: true });
     this.bedienung();
     this.beobachter = new ResizeObserver(() => this.groesse());
     this.beobachter.observe(kasten);
@@ -45,7 +46,7 @@ export class Buero3D {
   /** personen: [{ key, art: 'chef'|'leitung'|'agent', rolle, aussehen, status, name, titel, zeile, sitzungen }] */
   stand({ personen, notaus = false, auswahl = null, karten = [] }) {
     this.personen = personen; this.notaus = notaus; this.auswahl = auswahl; this.karten = karten;
-    const n = personen.filter(p => p.art === 'agent').length + 1, breite = this.kasten.clientWidth || 1200, aspekt = breite / (this.kasten.clientHeight || 800);
+    const n = personen.filter(p => p.art === 'agent').length + 1, breite = this.kasten.clientWidth || this.breite || 1200, aspekt = breite / (this.kasten.clientHeight || this.hoehe || 800);
     // Schmal: zwei Räume nebeneinander. Breit: so viele, dass das Haus ins Bild passt.
     const reihe = aspekt < 0.95 ? (n > 14 ? 3 : 2) : klemme(Math.ceil(Math.sqrt(n * aspekt * 0.8)), 4, 9);
     const spalten = Math.min(reihe, Math.max(aspekt < 0.95 ? 2 : 4, n));
@@ -350,10 +351,10 @@ export class Buero3D {
       const weg = a.z > 1 || x2 < -40 || x1 > b + 40 || y < 10 || y > h + 30 || r.auf < 0.6;
       if (d.weg !== weg) { d.weg = weg; d.classList.toggle('weg', weg); }
       if (weg) continue;
-      const max = r.neu ? 200 : Math.round(klemme(breit - 14, 60, 330)), fein = breit < 118 ? 'winzig' : breit < 190 ? 'klein' : 'voll';
+      const winzig = breit < (this.schmal ? 190 : 118), max = r.plus ? 200 : Math.round(klemme(winzig ? breit : breit - 14, 60, 330)), fuer = zeichen => 46 + zeichen * 7.7, fein = winzig ? 'winzig' : max < fuer((d.voll?.length ?? 0) + d.titel.textContent.length + 1) ? 'klein' : 'voll';
       if (d.max !== max) { d.max = max; d.style.maxWidth = `${max}px`; }
       if (d.dataset.fein !== fein) d.dataset.fein = fein;
-      const kurz = breit < 165 && !!d.voll; // zu schmal für den ganzen Namen: Vorname genügt
+      const kurz = !!d.voll && max < fuer(d.voll.length); // zu schmal für den ganzen Namen: Vorname genügt
       if (d.kurz !== kurz) { d.kurz = kurz; if (d.voll) d.name.textContent = kurz ? d.voll.split(' ')[0] : d.voll; }
       d.style.transform = `translate(${((x1 + x2) / 2).toFixed(1)}px, ${(y + 5).toFixed(1)}px) translateX(-50%)`;
     }
@@ -430,9 +431,10 @@ export class Buero3D {
   // ---------------------------------------------------------------- Bild
   groesse() {
     const b = this.kasten.clientWidth, h = this.kasten.clientHeight;
-    if (!b || !h) return;
+    this.sichtbar = !!(b && h);
+    if (!this.sichtbar) return;
     const vorher = this.breite; this.breite = b; this.hoehe = h;
-    this.feinheit ??= Math.min(devicePixelRatio || 1, 2);
+    this.feinste = Math.min(devicePixelRatio || 1, 2); this.feinheit ??= this.feinste;
     this.r.setPixelRatio(this.feinheit); this.r.setSize(b, h, false);
     for (const p of [this.punkte, this.feinpunkte, this.welle, this.ledstoff]) if (p) p.uniforms.px.value = this.feinheit;
     this.kamera.aspect = b / h; this.kamera.updateProjectionMatrix();
@@ -441,27 +443,36 @@ export class Buero3D {
   }
   starte() { if (this.an) return; this.an = true; this.letzte = performance.now(); this.groesse(); requestAnimationFrame(this.schleife); }
   halte() { this.an = false; }
+  /** Übersetzt die Farbprogramme nebenher, damit das erste Bild die Seite nicht anhält. */
+  bereite() { this.groesse(); return Promise.race([this.r.compileAsync(this.szene, this.kamera).catch(() => {}), new Promise(f => setTimeout(f, 6000))]); }
   schleife(jetzt) {
     if (!this.an) return;
     requestAnimationFrame(this.schleife);
-    const roh = (jetzt - this.letzte) / 1000, dt = Math.min(0.25, roh);
-    this.letzte = jetzt;
-    if (this.verloren || !this.breite || !this.personen || (this.ruhig && !this.schmutzig)) return;
-    this.schmutzig = false;
-    this.messe(roh);
+    this.messe((jetzt - (this.takt ?? jetzt)) / 1000); this.takt = jetzt;
+    if (this.verloren || !this.sichtbar || !this.personen || (this.ruhig && !this.schmutzig)) { this.letzte = jetzt; return; }
+    // Höchstens gut 60 Bilder je Sekunde, halb so viele, solange jemand in einem anderen Fenster arbeitet.
+    if (jetzt - this.letzte < (document.hasFocus() || jetzt - this.beruehrt < 2000 ? 12 : 30)) return;
+    const dt = Math.min(0.25, (jetzt - this.letzte) / 1000);
+    this.letzte = jetzt; this.schmutzig = false;
     if (!this.ruhig) this.zeit += dt;
     this.bewege(this.ruhig ? 9 : dt);
     this.r.render(this.szene, this.kamera);
     this.setzeSchilder();
+    if (!this.gezeigt) { this.gezeigt = true; this.kasten.classList.remove('laedt'); }
   }
-  /** Schafft der Rechner es nicht flüssig, wird das Bild etwas gröber gerechnet. */
+  /** Schafft der Rechner es nicht flüssig, wird das Bild etwas gröber gerechnet, und wieder feiner, sobald Luft ist. */
   messe(s) {
-    if (s > 0.25 || this.ruhig) return;
+    if (!(s > 0) || s > 0.25 || this.ruhig || !this.gezeigt) return;
     this.takte.push(s);
     if (this.takte.length < 80) return;
     const mittel = this.takte.sort((a, b) => a - b)[48]; this.takte = [];
     this.bildrate = Math.round(1 / mittel);
-    if (mittel > 0.024 && this.feinheit > 0.8) { this.feinheit = Math.max(0.75, this.feinheit * 0.8); this.r.setPixelRatio(this.feinheit); for (const p of [this.punkte, this.feinpunkte, this.welle, this.ledstoff]) p.uniforms.px.value = Math.max(1, this.feinheit); }
+    let fein = this.feinheit;
+    if (mittel > 0.024) { this.gut = 0; fein = Math.max(0.75, fein * 0.8); if (this.erhoeht) { this.geduld = Math.min(64, this.geduld * 2); this.erhoeht = false; } }
+    else if (mittel < 0.0185 && fein < this.feinste && ++this.gut >= this.geduld) { this.gut = 0; this.erhoeht = true; fein = Math.min(this.feinste, fein / 0.8); }
+    if (fein === this.feinheit) return;
+    this.feinheit = fein; this.r.setPixelRatio(fein); this.schmutzig = true;
+    for (const p of [this.punkte, this.feinpunkte, this.welle, this.ledstoff]) p.uniforms.px.value = Math.max(1, fein);
   }
   bewege(dt) {
     const zu = k => 1 - Math.exp(-dt * k), t = this.zeit, s = this.sicht, z = this.ziel, tempo = zu(this.frei ? 9 : 2.6);

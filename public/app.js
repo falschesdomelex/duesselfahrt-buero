@@ -1,6 +1,6 @@
 import { setzeOptionen, kopfbild, ganzesBild, bilddatei } from './figur.js';
 import { VORLAGEN, agentRaum, chefRaum, leitungRaum } from './raum.js';
-import { Punkte, punkt, welle, wellenhoehe, ausZeichnung } from './punkte.js';
+import { Gesicht, Punkte, welle, wellenhoehe, ausZeichnung } from './punkte.js';
 import { spielordner } from './uebergabe.js';
 
 const $ = id => document.getElementById(id);
@@ -98,17 +98,22 @@ function zeigeWerkzeuge() {
   const ich = blick === `c${z.ich.id}`;
   $('w-zurueck').hidden = !blick; $('w-figur').hidden = !ich;
 }
+const gemalt = () => new Promise(f => requestAnimationFrame(() => setTimeout(f)));
+let feld = null;
 async function ansicht(art) {
+  document.body.dataset.bild = art;
   if (art === '3d' && !szene) {
     try {
-      await document.fonts.load('700 20px Overpass').catch(() => {});
-      const { Buero3D } = await import('./buero3d.js');
-      szene = new Buero3D($('raum3d'), { waehle: klick3d, ruhig });
-    } catch (e) { console.warn('3D ist hier nicht möglich:', e); art = '2d'; $('w-3d').hidden = true; }
+      const [{ Buero3D }] = await Promise.all([import('./buero3d.js'), document.fonts.load('700 20px Overpass').catch(() => {})]);
+      await gemalt(); // Chat und Ladezeichen stehen schon da, bevor die Grafikkarte die Seite aufhält.
+      if (!in3d()) return;
+      if (!szene) { szene = new Buero3D($('raum3d'), { waehle: klick3d, ruhig }); zeige3d(); await null; await szene.bereite(); }
+      if (!in3d()) return;
+    } catch (e) { console.warn('3D ist hier nicht möglich:', e); document.body.dataset.bild = art = '2d'; $('w-3d').hidden = true; }
   }
-  document.body.dataset.bild = art;
   (art === '3d' ? $('stand3d') : document.querySelector('.flur > div')).prepend($('tafel'));
-  feld.pause = art === '3d';
+  if (art === '2d') feld ??= neuesFeld();
+  if (feld) { feld.pause = art === '3d'; feld.weiter(); }
   if (art === '3d') { zeige3d(); await null; szene.starte(); } else szene?.halte();
 }
 const merkeAnsicht = art => { try { localStorage.setItem('buero-ansicht', art); } catch { /* ohne Speicher gilt die Wahl bis zum Neuladen */ } ansicht(art); };
@@ -185,9 +190,11 @@ function faden(name, ...zusatz) {
 }
 
 // ---------------------------------------------------------------- Punkte: Feld im Flur und Porträt
-const feld = new Punkte($('feld'), { anzahl: 3000, groesse: 1.7 });
 const lichter = new Map();
-if (feld.ok) {
+/** Entsteht erst, wenn jemand die flache Ansicht öffnet. */
+function neuesFeld() {
+  const feld = new Punkte($('feld'), { anzahl: 3000, groesse: 1.7 });
+  if (!feld.ok) return feld;
   feld.beiGroesse = () => { feld.mitte = [0, -feld.hoehe * 0.56]; feld.masz = Math.max(0.5, Math.min(0.8, feld.breite / 900)); };
   feld.beiGroesse();
   feld.zu(welle(3000, { links: -760, rechts: 760, reihen: 26, y: 128, tiefe: 1100, hell: 0.62 }), { dauer: 1.8 });
@@ -207,6 +214,7 @@ if (feld.ok) {
       return { x: l.x * n * feld.masz + feld.mitte[0], y: y * n * feld.masz + feld.mitte[1], groesse: l.groesse, hell: l.hell, warn: a.status === 'fehler' };
     });
   };
+  return feld;
 }
 
 const N_KOPF = 3400;
@@ -220,17 +228,18 @@ function zeigePortraet(a, kasten) {
   if (erstes) {
     const leinwand = el('canvas', { 'aria-hidden': 'true' });
     kasten.append(leinwand, p.gesicht);
-    p.wolke = new Punkte(leinwand, { anzahl: N_KOPF, groesse: 1.3, streu: 22 });
-    if (p.wolke.ok) p.wolke.zu(punkt(N_KOPF), { dauer: 0.01 });
+    p.wolke = new Gesicht(leinwand, N_KOPF, 22);
   }
-  if (!p.wolke.ok || ruhig) { p.gesicht.innerHTML = kopfbild(a.aussehen); return; }
+  if (erstes || ruhig) p.gesicht.innerHTML = kopfbild(a.aussehen);
+  if (ruhig) return;
   const bild = new Image(288, 288);
   bild.onload = () => {
     if (p.stand !== stand) return;
     const f = ausZeichnung(N_KOPF, 288, 288, g => { g.beginPath(); g.arc(144, 144, 143, 0, 7); g.clip(); g.drawImage(bild, 0, 0, 288, 288); }, { kanten: 1.2, flaeche: 0.3, hell: 1 });
-    for (let i = 0; i < N_KOPF * 3; i++) f.p[i] *= 100 / 288;
-    p.wolke.pause = false;
-    p.wolke.zu(f, { dauer: 0.9 });
+    const masz = kasten.clientWidth * 0.76 / 288;
+    if (erstes) return p.wolke.setze(f, masz || 0.35);
+    if (!masz) p.gesicht.innerHTML = kopfbild(a.aussehen);
+    p.wolke.zu(f, masz, 0.9);
     kasten.classList.add('fliesst');
     clearTimeout(p.uhr);
     p.uhr = setTimeout(() => {
@@ -458,7 +467,7 @@ function aussehenDialog({ agent, chef, neu }) {
   const zeichne = () => { vorschau.innerHTML = ganzesBild(aussehen); };
   const fuelle = () => { wahl.replaceChildren(...merkmalWahl(aussehen, (m, w) => { aussehen[m] = w; zeichne(); })); zeichne(); };
   const vor = el('input', { maxlength: 30, required: true, value: stand.vorname ?? '' }), nach = el('input', { maxlength: 30, required: true, value: stand.nachname ?? '' });
-  const rolle = el('input', { maxlength: 30, required: true, list: 'rollen', value: stand.rolle ?? '' });
+  const rolle = el('input', { maxlength: 30, required: true, list: 'rollen', placeholder: 'z. B. Grafik', value: stand.rolle ?? '' });
   const herkunft = el('select', {}, el('option', { value: '' }, 'Zufällig'), z.herkuenfte.map(h => el('option', { value: h.id }, h.label)));
   let herkunftId = stand.herkunft;
 
@@ -530,7 +539,7 @@ function kontoDialog() {
   const einladung = el('div', { class: 'einladung' });
   oeffne(el('div', { class: 'konto' }, el('h2', {}, 'Dein Konto'), el('p', { class: 'von' }, `${z.ich.name}, ${z.ich.rolle === 'inhaber' ? 'Inhaber' : 'Partner'}. Anmeldename: ${z.ich.name}`),
     el('form', { onsubmit: e => { e.preventDefault(); versuche(async () => { await anfrage('/api/passwort', 'POST', { alt: alt.value, neu: neu.value }); $('dialog').close(); melde('Passwort geändert. Andere Geräte sind abgemeldet.'); }); } },
-      el('h3', {}, 'Passwort ändern'), el('div', { class: 'felder' }, el('label', { class: 'feld' }, 'Bisheriges Passwort', alt), el('label', { class: 'feld' }, 'Neues Passwort (mindestens 10 Zeichen)', neu)), el('button', { class: 'knopf', type: 'submit' }, 'Passwort speichern')),
+      el('h3', {}, 'Passwort ändern'), el('input', { type: 'text', autocomplete: 'username', value: z.ich.name, hidden: true, tabindex: -1 }), el('div', { class: 'felder' }, el('label', { class: 'feld' }, 'Bisheriges Passwort', alt), el('label', { class: 'feld' }, 'Neues Passwort (mindestens 10 Zeichen)', neu)), el('button', { class: 'knopf', type: 'submit' }, 'Passwort speichern')),
     z.ich.rolle === 'inhaber' && el('section', {}, el('h3', {}, `${partner?.name ?? 'Partner'} einladen`), el('p', { class: 'von' }, 'Der Code gilt einmal und sieben Tage. Damit setzt dein Partner sein eigenes Passwort, das bisherige gilt dann nicht mehr.'), einladung,
       el('button', { class: 'knopf', type: 'button', onclick: () => versuche(async () => { const { code } = await anfrage('/api/einladung', 'POST', {}); einladung.replaceChildren(el('code', {}, code), el('button', { class: 'knopf', type: 'button', onclick: () => kopiere(code, 'Code kopiert.') }, 'Kopieren')); }) }, 'Einladungscode erstellen')),
     el('div', { class: 'aktionen' }, el('button', { class: 'knopf', type: 'button', onclick: () => abmelden() }, 'Abmelden'), schliessen())));
