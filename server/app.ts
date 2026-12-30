@@ -79,9 +79,9 @@ export function erstelleApp(o: AppOptionen) {
   const sperre = new Anmeldesperre();
   const stroeme = new Set<{ res: http.ServerResponse; konto: number; token: string }>();
 
-  const senden = (typ: string, daten: unknown) => {
+  const senden = (typ: string, daten: unknown, ohne = 0) => {
     const text = `event: ${typ}\ndata: ${JSON.stringify(daten)}\n\n`;
-    for (const st of stroeme) st.res.write(text);
+    for (const st of stroeme) if (st.konto !== ohne) st.res.write(text);
   };
   const aus: Ausgang = {
     agent: id => { const a = s.agent(id); if (a) senden('agent', agentAnsicht(s, a)); },
@@ -98,6 +98,10 @@ export function erstelleApp(o: AppOptionen) {
   const online = (id: number) => [...stroeme].some(x => x.konto === id);
   const kosten = () => ({ verbraucht: Number(s.wert('kosten', '0')), limit: Number(s.wert('limit', '20')) });
   const chefs = () => s.konten().map(k => ({ id: k.id, name: k.name, rolle: k.rolle, aussehen: k.aussehen, online: online(k.id) }));
+
+  /** Wer gerade durch das 3D-Büro läuft. Nur im Arbeitsspeicher, nichts davon wird aufgezeichnet. */
+  const raum = new Map<number, { x: number; z: number; r: number; h: number; k: boolean }>();
+  const raumWeg = (id: number) => { if (raum.delete(id)) senden('raum', { id, weg: true }); };
 
   // Ohne Zuschauer pausiert der Testbetrieb, damit sich nichts sinnlos ansammelt.
   const uhr = setInterval(() => { if (stroeme.size) sim.takt(Date.now()); }, o.takt ?? 1000);
@@ -217,7 +221,7 @@ export function erstelleApp(o: AppOptionen) {
     const eintrag = { res, konto: k.id, token: token(req) };
     stroeme.add(eintrag);
     senden('chefs', chefs());
-    req.on('close', () => { if (stroeme.delete(eintrag)) senden('chefs', chefs()); });
+    req.on('close', () => { if (!stroeme.delete(eintrag)) return; if (!online(k.id)) raumWeg(k.id); senden('chefs', chefs()); });
   }
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, pfad: string, k: Konto) {
@@ -231,6 +235,7 @@ export function erstelleApp(o: AppOptionen) {
         notaus: s.wert('notaus', '0') === '1', kosten: kosten(),
         optionen: OPTIONEN, rollen: ROLLEN, herkuenfte: HERKUENFTE.map(h => ({ id: h.id, label: h.label })),
         testbetrieb: sim.test, hinweis: sim.hinweis(), auftraege: auftraege(), sitzungen: sitzungen.liste(),
+        raum: [...raum].map(([id, o]) => ({ id, ...o })),
       });
     }
     if (weg === 'GET /api/kosten') return json(res, 200, s.kostenBericht());
@@ -289,6 +294,17 @@ export function erstelleApp(o: AppOptionen) {
       });
       sim.begruessen(a, k);
       return json(res, 201, { id: a.id });
+    }
+    if (weg === 'POST /api/raum') {
+      const d = await koerper(req);
+      if (d.weg === true) raumWeg(k.id);
+      else {
+        const zahl = (w: unknown, max: number) => { if (typeof w !== 'number' || !Number.isFinite(w) || Math.abs(w) > max) throw new Fehler(400, 'Ungültige Position.'); return Math.round(w * 100) / 100; };
+        const stand = { x: zahl(d.x, 200), z: zahl(d.z, 200), r: zahl(d.r, 1000), h: [0, 1, 2, 3].includes(d.h) ? d.h : 0, k: d.k === true };
+        if (!online(k.id)) throw new Fehler(409, 'Keine Verbindung zum Büro.'); // sonst bliebe die Figur nach dem Gehen stehen
+        raum.set(k.id, stand); senden('raum', { id: k.id, ...stand, t: Date.now() }, k.id);
+      }
+      res.writeHead(204).end(); return;
     }
     if (weg === 'PATCH /api/ich') {
       s.kontoAussehen(k.id, aussehen((await koerper(req)).aussehen));

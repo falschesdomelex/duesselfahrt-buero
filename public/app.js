@@ -79,50 +79,89 @@ function zeige3d() {
     });
   });
 }
-function klick3d(key) {
+/** Man steht vor jemandem und spricht ihn an. null heißt: Auswahl aufheben. */
+function ansprechen(key) {
   if (key === 'neu') return einstellen();
-  const nochmal = key && key === blick;
-  if (key?.startsWith('a')) {
-    // Auf dem Handy erst hinfahren, beim zweiten Tippen die Einzelheiten zeigen.
-    if (nochmal && innerWidth <= 860) { document.body.dataset.ansicht = 'seite'; ansichtKnoepfe(); return; }
-    if (nochmal) return zurueck3d();
-    return waehle(Number(key.slice(1)));
+  if (!key) { blick = null; return gewaehlt != null ? waehle(null) : zeige3d(); }
+  if (key.startsWith('a')) {
+    const a = agents.get(Number(key.slice(1))); if (!a) return;
+    // Erst begrüßen, beim zweiten Mal gleich schreiben.
+    if (blick === key) { document.body.dataset.ansicht = 'seite'; ansichtKnoepfe(); zeigeReiter('chat'); $('an').value = a.id; $('text').focus(); return; }
+    szene.sage(key, begruessung(a));
+    return waehle(a.id);
   }
-  if (!key || nochmal) return blick ? zurueck3d() : undefined;
-  blick = key; szene.uebersicht(key); zeige3d(); zeigeWerkzeuge();
-  // Im Chefbüro interessieren die eigenen Claude-Sitzungen, sie stehen in der Einsicht des Teamleiters.
-  if (z.sitzungen.length && z.chefs.some(c => c.rolle === 'inhaber' && key === `c${c.id}`)) { gewaehlt = null; zeigeKopf(); zeigeReiter('einsicht'); }
+  const c = z.chefs.find(x => key === `c${x.id}`); if (!c) return;
+  blick = key; zeige3d(); if (c.online) szene.geste(2); else melde(`${c.name} ist gerade nicht im Büro.`);
+  // Beim Inhaber interessieren die laufenden Claude-Sitzungen, sie stehen in der Einsicht des Teamleiters.
+  if (z.sitzungen.length && c.rolle === 'inhaber') { gewaehlt = null; zeigeKopf(); zeigeReiter('einsicht'); }
 }
-function zurueck3d() { blick = null; if (gewaehlt != null) waehle(null); else { szene?.uebersicht(null); zeige3d(); } zeigeWerkzeuge(); }
-function zeigeWerkzeuge() {
-  const ich = blick === `c${z.ich.id}`;
-  $('w-zurueck').hidden = !blick; $('w-figur').hidden = !ich;
+function begruessung(a) {
+  if (z.notaus) return 'Der Not-Aus ist an, ich warte.';
+  if (a.status === 'arbeitet') return a.auftrag ? `Ich bin gerade an „${a.auftrag.titel}“.` : 'Ich bin gerade mitten in der Arbeit.';
+  if (a.status === 'fehler') return 'Hier klemmt etwas. Schaust du mal?';
+  if (a.status === 'fertig') return 'Fertig! Schau es dir gern an.';
+  return a.leitung ? 'Moin! Was soll das Team als Nächstes machen?' : 'Ich habe gerade Zeit. Was steht an?';
 }
+/** Eigener Ort im Raum. Es ist immer nur eine Meldung unterwegs, danach folgt gleich der neueste Stand. */
+let ort = null, ortUnterwegs = false;
+async function meldeOrt(o) {
+  ort = o;
+  if (ortUnterwegs) return;
+  ortUnterwegs = true;
+  while (ort) {
+    const jetzt = ort; ort = null;
+    try { const a = await fetch('/api/raum', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(jetzt) }); if (a.status === 409) await new Promise(f => setTimeout(f, 1000)), ort ??= jetzt; } catch { /* nach dem Wiederverbinden wird neu gemeldet */ }
+  }
+  ortUnterwegs = false;
+}
+/** Was sich vor Ort tun lässt, als Knopf. */
+function zeigeTun(t) { $('w-tun').hidden = !t; if (t) $('w-tun').lastChild.textContent = t.text; }
 const gemalt = () => new Promise(f => requestAnimationFrame(() => setTimeout(f)));
 let feld = null;
 async function ansicht(art) {
-  document.body.dataset.bild = art;
+  document.body.dataset.bild = art; $('kipp').setAttribute('aria-checked', art === '3d');
   if (art === '3d' && !szene) {
     try {
       const [{ Buero3D }] = await Promise.all([import('./buero3d.js'), document.fonts.load('700 20px Overpass').catch(() => {})]);
       await gemalt(); // Chat und Ladezeichen stehen schon da, bevor die Grafikkarte die Seite aufhält.
       if (!in3d()) return;
-      if (!szene) { szene = new Buero3D($('raum3d'), { waehle: klick3d, ruhig }); zeige3d(); await null; await szene.bereite(); }
+      if (!szene) { szene = new Buero3D($('raum3d'), { ich: `c${z.ich.id}`, ansprechen, melde: meldeOrt, tun: zeigeTun, ruhig }); zeige3d(); await null; szene.raumStand(z.raum); await szene.bereite(); }
       if (!in3d()) return;
-    } catch (e) { console.warn('3D ist hier nicht möglich:', e); document.body.dataset.bild = art = '2d'; $('w-3d').hidden = true; }
+    } catch (e) { console.warn('3D ist hier nicht möglich:', e); document.body.dataset.bild = art = '2d'; $('kipp').disabled = true; $('kipp').title = '3D ist in diesem Browser nicht möglich'; }
   }
+  $('kipp').setAttribute('aria-checked', art === '3d');
   (art === '3d' ? $('stand3d') : document.querySelector('.flur > div')).prepend($('tafel'));
-  if (art === '2d') feld ??= neuesFeld();
   if (feld) { feld.pause = art === '3d'; feld.weiter(); }
-  if (art === '3d') { zeige3d(); await null; szene.starte(); } else szene?.halte();
+  if (art === '3d') { zeige3d(); await null; if (in3d()) szene.starte(); return; }
+  if (szene) { szene.halte(); meldeOrt({ weg: true }); }
+  // Das Punktfeld braucht eine eigene Grafikfläche. Sie entsteht erst, wenn der Raum schon zu sehen ist, sonst hinge der Schalter.
+  if (!feld) { await gemalt(); await new Promise(f => setTimeout(f, 350)); if (!in3d()) feld ??= neuesFeld(); }
 }
 const merkeAnsicht = art => { try { localStorage.setItem('buero-ansicht', art); } catch { /* ohne Speicher gilt die Wahl bis zum Neuladen */ } ansicht(art); };
-$('w-2d').addEventListener('click', () => merkeAnsicht('2d'));
-$('w-3d').addEventListener('click', () => merkeAnsicht('3d'));
-$('w-nah').addEventListener('click', () => szene.naeher(0.8));
-$('w-fern').addEventListener('click', () => szene.naeher(1.25));
-$('w-zurueck').addEventListener('click', () => zurueck3d());
-$('w-ganz').addEventListener('click', () => szene.uebersicht(blick));
+$('kipp').addEventListener('click', () => { document.body.dataset.ansicht = 'buero'; ansichtKnoepfe(); merkeAnsicht(in3d() ? '2d' : '3d'); });
+const imRaum = (id, tun) => $(id).addEventListener('click', () => { tun(); $('raum3d').querySelector('canvas').focus({ preventScroll: true }); });
+imRaum('w-tun', () => szene.nutze());
+imRaum('w-winken', () => szene.geste(2));
+imRaum('w-tanzen', () => szene.geste(3));
+imRaum('w-ganz', () => szene.uebersicht());
+// Escape beim Schreiben führt zurück in den Raum
+$('text').addEventListener('keydown', e => { if (e.key === 'Escape' && in3d()) $('raum3d').querySelector('canvas').focus({ preventScroll: true }); });
+// Steuerkreuz fürs Handy: ganz außen wird gerannt
+{
+  const s = $('stick'), knauf = s.firstElementChild;
+  let finger = null;
+  const lenke = e => {
+    const k = s.getBoundingClientRect(), r = k.width / 2; let x = (e.clientX - k.left - r) / r, y = (e.clientY - k.top - r) / r; const w = Math.hypot(x, y);
+    if (w > 1) { x /= w; y /= w; }
+    knauf.style.transform = `translate(${x * r * 0.6}px, ${y * r * 0.6}px)`;
+    if (szene?.automat?.an) { if (Math.abs(x) > 0.5 && !s.gelenkt) { s.gelenkt = true; szene.automat.lenke(Math.sign(x)); } else if (Math.abs(x) < 0.3) s.gelenkt = false; }
+    if (szene) { szene.stick = [x, -y]; szene.stickRennt = w > 0.92; szene.beruehrt = performance.now(); szene.schmutzig = true; }
+  };
+  s.addEventListener('pointerdown', e => { finger = e.pointerId; s.setPointerCapture(finger); lenke(e); });
+  s.addEventListener('pointermove', e => { if (e.pointerId === finger) lenke(e); });
+  const los = e => { if (e.pointerId !== finger) return; finger = null; s.gelenkt = false; knauf.style.transform = ''; if (szene) { szene.stick = [0, 0]; szene.stickRennt = false; } };
+  s.addEventListener('pointerup', los); s.addEventListener('pointercancel', los); s.addEventListener('contextmenu', e => e.preventDefault());
+}
 $('w-figur').addEventListener('click', () => aussehenDialog({ chef: z.chefs.find(c => c.id === z.ich.id) }));
 document.addEventListener('visibilitychange', () => { if (szene && in3d()) document.hidden ? szene.halte() : szene.starte(); });
 const einstellen = () => versuche(async () => aussehenDialog({ neu: { ...await anfrage('/api/vorschlag', 'POST', {}), rolle: '' } }));
@@ -391,7 +430,7 @@ async function waehle(id) {
   zeigeReiter(id == null ? 'chat' : 'einsicht');
   if (id != null && !in3d()) document.body.dataset.ansicht = 'seite', ansichtKnoepfe();
   blick = id == null ? null : `a${id}`;
-  szene?.uebersicht(blick); zeige3d();
+  zeige3d();
   const a = auswahl();
   if (!a.leitung) {
     const v = await versuche(() => anfrage(`/api/agents/${a.id}/verlauf`));
@@ -597,6 +636,7 @@ async function lade() {
   $('nachrichten').replaceChildren();
   z.nachrichten.forEach(n => neueNachricht(n));
   zeigeReiter(reiter); zeige3d();
+  if (szene) queueMicrotask(() => szene.raumStand(z.raum));
 }
 
 function verbinde() {
@@ -622,7 +662,8 @@ function verbinde() {
     zeigeEmpfaenger(); zeigeTafel(); zeige3d();
   });
   auf('verlauf', v => { if (v.agent_id === auswahl().id) { verlauf = [v, ...verlauf].slice(0, 40); if (reiter === 'einsicht') zeigeEinsicht(); } });
-  auf('nachricht', n => { neueNachricht(n, true); const k = `${n.von_typ === 'konto' ? 'c' : 'a'}${n.von_id}`, l = leitung(); if (n.an_id != null) szene?.puls(k, `a${n.an_id}`); else if (n.von_id !== l.id) szene?.puls(k, `a${l.id}`); });
+  auf('nachricht', n => { neueNachricht(n, true); const k = `${n.von_typ === 'konto' ? 'c' : 'a'}${n.von_id}`, l = leitung(); if (n.an_id != null) szene?.puls(k, `a${n.an_id}`); else if (n.von_id !== l.id) szene?.puls(k, `a${l.id}`); szene?.sage(k, n.text); });
+  auf('raum', d => { z.raum = [...z.raum.filter(x => x.id !== d.id), ...(d.weg ? [] : [d])]; szene?.raum(d); });
   auf('chefs', c => { z.chefs = c; zeigeChefs(); });
   auf('betrieb', b => { z.hinweis = b.hinweis; zeigeBetrieb(); });
   auf('sitzungen', l => { z.sitzungen = l; zeige3d(); if (reiter === 'einsicht' && auswahl().leitung) zeigeEinsicht(); });

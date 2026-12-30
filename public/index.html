@@ -5,7 +5,7 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#08080a"><title>Unser Büro</title>
 <link rel="icon" href="/icon.svg"><link rel="preload" href="/schrift.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/stil.css">
 <link rel="modulepreload" href="/figur.js"><link rel="modulepreload" href="/raum.js"><link rel="modulepreload" href="/punkte.js"><link rel="modulepreload" href="/uebergabe.js">
-<link rel="modulepreload" href="/buero3d.js"><link rel="modulepreload" href="/bauteile3d.js"><link rel="modulepreload" href="/three.module.min.js"><link rel="modulepreload" href="/three.core.min.js">
+<link rel="modulepreload" href="/buero3d.js"><link rel="modulepreload" href="/etage.js"><link rel="modulepreload" href="/laufen.js"><link rel="modulepreload" href="/automat.js"><link rel="modulepreload" href="/bauteile3d.js"><link rel="modulepreload" href="/three.module.min.js"><link rel="modulepreload" href="/three.core.min.js">
 </head>
 <body class="eintritt" data-ansicht="buero" data-bild="3d">
 <div id="vorlagen"></div>
@@ -13,6 +13,7 @@
   <strong class="marke">Unser Büro</strong>
   <span class="testhinweis" id="testhinweis" hidden title="Es arbeitet noch keine echte KI. Aufgaben, Änderungen und Kosten sind Beispiele.">Testbetrieb</span>
   <span class="verbindung" id="verbindung" role="status" hidden>Verbindung unterbrochen</span>
+  <button class="kipp" id="kipp" type="button" role="switch" aria-checked="true" aria-label="3D-Ansicht" title="Zwischen 2D und 3D wechseln"><b>2D</b><i></i><b>3D</b></button>
   <button class="kosten" id="kosten" type="button" title="Kosten im Einzelnen"></button>
   <button class="knopf notaus" id="notaus" type="button">Not-Aus</button>
   <button class="knopf leise" id="konto" type="button">Konto</button>
@@ -23,16 +24,18 @@
 <div class="haupt">
   <div class="raum3d laedt" id="raum3d">
     <p class="lader" role="status"><i></i>Büro wird aufgebaut</p>
-    <canvas tabindex="0" aria-label="Büro in 3D. Pfeiltasten verschieben, Plus und Minus ändern den Abstand."></canvas>
+    <canvas tabindex="0" aria-label="Büro in 3D. Mit W, A, S, D oder den Pfeiltasten laufen, mit E ansprechen oder benutzen."></canvas>
     <div class="schilder"></div>
     <div class="stand3d" id="stand3d"></div>
-    <div class="werkzeuge" role="toolbar" aria-label="Ansicht steuern">
-      <button class="knopf" id="w-zurueck" type="button" hidden>Ganzes Büro</button><button class="knopf" id="w-figur" type="button" hidden>Figur ändern</button>
-      <span><button class="knopf" id="w-nah" type="button" aria-label="Näher heran">+</button><button class="knopf" id="w-fern" type="button" aria-label="Weiter weg">−</button><button class="knopf" id="w-ganz" type="button" title="Ansicht zurücksetzen">Mitte</button><button class="knopf" id="w-2d" type="button" title="Zur flachen Ansicht">2D</button></span>
+    <p class="anleitung" id="anleitung"><span class="maus"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> laufen, <kbd>Umschalt</kbd> rennen, ziehen zum Umsehen, <kbd>E</kbd> ansprechen</span><span class="finger">Links steuern, rechts umsehen. Tippen läuft hin.</span></p>
+    <div class="stick" id="stick" aria-hidden="true"><i></i></div>
+    <button class="tun" id="w-tun" type="button" hidden><kbd>E</kbd><span></span></button>
+    <div class="werkzeuge" role="toolbar" aria-label="Im Raum">
+      <span><button class="knopf" id="w-winken" type="button" title="Taste 1">Winken</button><button class="knopf" id="w-tanzen" type="button" title="Taste 2">Tanzen</button></span>
+      <button class="knopf" id="w-figur" type="button">Figur ändern</button><button class="knopf" id="w-ganz" type="button" aria-pressed="false">Übersicht</button>
     </div>
   </div>
   <main class="halle" id="halle">
-    <button class="knopf nach3d" id="w-3d" type="button">3D-Ansicht</button>
     <section class="chefs" id="chefs" aria-label="Chefbüros"></section>
     <section class="leitung" id="leitung" aria-label="Teamleitung"></section>
     <section class="flur" aria-label="Status des Teams"><canvas id="feld" aria-hidden="true"></canvas><div><dl class="tafel" id="tafel"></dl><p>Jedes Licht ist ein Agent.</p></div></section>

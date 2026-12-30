@@ -125,7 +125,7 @@ function haare(b, art, f, haut, hut) {
   const kette = (punkte, r) => punkte.forEach(([x, y, z], i) => b.kugel(f, x, y, z, r * (1 - i * 0.07), r * 1.15, r * (1 - i * 0.07), {}, KLEIN));
   switch (art) {
     case 'glatze': return;
-    case 'buzz': return kappe(1.03, 1.5, 0.5, misch(f, haut, 0.3));
+    case 'buzz': return kappe(1.065, 1.5, 0.5, misch(f, haut, 0.3));
     case 'scheitel': kappe(1.1, 1.5, 0.5); return b.kugel(f, 0.09, 0.235, 0.13, 0.19, 0.085, 0.13, { rz: -0.32 }).kugel(f, -0.17, 0.2, 0.09, 0.09, 0.07, 0.12, { rz: 0.5 });
     case 'stachel': kappe(1.07, 1.45, 0.5); for (let i = 0; i < 17; i++) { const w = i * 2.4, r = 0.045 * Math.sqrt(i) * 1.15; b.teil(new T.ConeGeometry(0.055, 0.17, 6), f, lage(Math.cos(w) * r * 1.1, 0.33 - r * r * 1.9, Math.sin(w) * r - 0.03, { rx: Math.sin(w) * r * 3, rz: -Math.cos(w) * r * 3 })); } return;
     case 'locken': kappe(1.06, 1.55, 0.5); for (let i = 0; i < 46; i++) { const t = Math.acos(1 - 1.02 * (i + 0.5) / 46), w = i * 2.4; V.set(Math.sin(t) * Math.cos(w) * KX * 1.13, Math.cos(t) * KY * 1.13, Math.sin(t) * Math.sin(w) * KZ * 1.13).applyAxisAngle(new T.Vector3(1, 0, 0), -0.52); b.kugel(f, V.x, V.y, V.z, 0.068, 0.068, 0.068, {}, KLEIN); } return;
@@ -140,18 +140,18 @@ function haare(b, art, f, haut, hut) {
   }
 }
 
-/** Eine Figur aus denselben Merkmalen wie in der Zeichnung. Bewegliche Teile bleiben eigene Netze. */
-export function figur3d(a, stoff) {
+/** Eine Figur aus denselben Merkmalen wie in der Zeichnung. Bewegliche Teile bleiben eigene Netze. Wer läuft, hat Beine und hängende Arme. */
+export function figur3d(a, stoff, laeuft = false) {
   const haut = grauton('haut', a.haut), haar = grauton('haarfarbe', a.haarfarbe), kleid = grauton('farbe', a.farbe), dunkel = misch(haut, '#000', 0.22);
   const hut = a.kopf === 'kappe' || a.kopf === 'muetze';
   // ---- Kopf
   const k = new Bauer();
   k.kugel(haut, 0, 0, 0, KX, KY, KZ).kugel(dunkel, -KX, 0, -0.01, 0.045, 0.065, 0.04).kugel(dunkel, KX, 0, -0.01, 0.045, 0.065, 0.04).kugel(dunkel, 0, -0.045, KZ, 0.026, 0.024, 0.024, {}, KLEIN);
   haare(k, a.frisur, haar, haut, hut);
-  for (const s of [-1, 1]) k.teil(new T.TorusGeometry(0.07, 0.0095, 5, 12, 1.5), a.frisur === 'glatze' ? misch(haar, haut, 0.2) : misch(haar, '#000', 0.2), lage(s * 0.1, 0.034, 0.236, { rz: 0.82, rx: -0.14, ry: s * 0.36 }));
+  for (const s of [-1, 1]) k.teil(new T.TorusGeometry(0.07, 0.0095, 5, 12, 1.5), a.frisur === 'glatze' ? misch(haar, haut, 0.2) : misch(haar, '#000', 0.2), lage(s * 0.1, 0.034, 0.225, { rz: 0.82, rx: -0.14, ry: s * 0.5 }));
   if (a.bart === 'stoppeln' || a.bart === 'vollbart') {
     const voll = a.bart === 'vollbart';
-    k.teil(schale(Math.PI - 2.12, 2.12), voll ? haar : misch(haar, haut, 0.62), lage(0, 0, 0, { rx: 0.12, sx: KX * (voll ? 1.07 : 1.012), sy: KY * (voll ? 1.12 : 1.012), sz: KZ * (voll ? 1.09 : 1.014) }));
+    k.teil(schale(Math.PI - 2.12, 2.12), voll ? haar : misch(haar, haut, 0.62), lage(0, 0, 0, { rx: 0.12, sx: KX * (voll ? 1.07 : 1.032), sy: KY * (voll ? 1.12 : 1.032), sz: KZ * (voll ? 1.09 : 1.034) }));
   }
   if (a.bart === 'schnurrbart' || a.bart === 'vollbart') k.kugel(haar, -0.04, -0.092, 0.244, 0.052, 0.017, 0.02, { rz: 0.24 }, KLEIN).kugel(haar, 0.04, -0.092, 0.244, 0.052, 0.017, 0.02, { rz: -0.24 }, KLEIN);
   if (a.bart === 'kinnbart') k.kugel(haar, 0, -0.245, 0.17, 0.065, 0.065, 0.05);
@@ -196,15 +196,23 @@ export function figur3d(a, stoff) {
   const gruppe = new T.Group(), koerper = r.netz(stoff);
   kopf.position.set(0, 1.3, 0.015);
   const arm = s => {
-    const b = new Bauer(), bahn = new T.CatmullRomCurve3([[0, 0, 0], [s * 0.075, -0.13, 0.03], [s * 0.06, -0.19, 0.17], [s * -0.03, -0.085, 0.37]].map(p => new T.Vector3(...p)));
-    b.kugel(misch(kleid, '#000', 0.08), 0, 0, 0, 0.077).teil(new T.TubeGeometry(bahn, 14, 0.062, 10), misch(kleid, '#000', 0.08)).kugel(haut, s * -0.045, -0.078, 0.415, 0.052, 0.037, 0.062);
+    const b = new Bauer(), bahn = new T.CatmullRomCurve3((laeuft ? [[0, 0, 0], [s * 0.065, -0.13, -0.005], [s * 0.075, -0.25, 0.015], [s * 0.06, -0.35, 0.055]] : [[0, 0, 0], [s * 0.075, -0.13, 0.03], [s * 0.06, -0.19, 0.17], [s * -0.03, -0.085, 0.37]]).map(p => new T.Vector3(...p)));
+    b.kugel(misch(kleid, '#000', 0.08), 0, 0, 0, 0.077).teil(new T.TubeGeometry(bahn, 14, 0.062, 10), misch(kleid, '#000', 0.08));
+    if (laeuft) b.kugel(haut, s * 0.055, -0.395, 0.07, 0.05, 0.062, 0.05); else b.kugel(haut, s * -0.045, -0.078, 0.415, 0.052, 0.037, 0.062);
     const n = b.netz(stoff);
     n.position.set(s * 0.232, 0.845, 0.015);
     return n;
   };
   const links = arm(-1), rechts = arm(1);
   gruppe.add(koerper, kopf, links, rechts);
-  return { gruppe, kopf, augen, zu, mund, links, rechts };
+  // Oberschenkel hängt an der Hüfte, Unterschenkel mit Schuh am Knie
+  const bein = s => {
+    const o = new Bauer().teil(new T.CapsuleGeometry(0.088, 0.15, 5, 12), '#4b4b54', lage(0, -0.11, 0)), u = new Bauer().teil(new T.CapsuleGeometry(0.074, 0.13, 5, 12), '#45454d', lage(0, -0.09, 0)).kugel('#ececef', 0, -0.195, 0.035, 0.075, 0.05, 0.12);
+    const oben = o.netz(stoff), knie = u.netz(stoff); knie.position.y = -0.22; oben.add(knie); oben.position.set(s * 0.105, 0.465, 0); oben.knie = knie; gruppe.add(oben); return oben;
+  };
+  const beine = laeuft ? [bein(-1), bein(1)] : null;
+  if (beine) gruppe.traverse(o => { o.castShadow = false; });
+  return { gruppe, kopf, augen, zu, mund, links, rechts, beine };
 }
 
 // ---------------------------------------------------------------- Möbel

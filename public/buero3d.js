@@ -1,32 +1,41 @@
-// Das Büro in 3D: ein Haus aus Terrassen. Oben die Chefs, darunter der Teamleiter, darunter ein Raum je Agent.
-// Die Szene bekommt nur den Zustand gesagt und meldet, worauf geklickt wurde.
+// Das Büro in 3D: ein großer Raum zum Herumlaufen. Die eigene Figur läuft, die Kamera folgt, andere sind live zu sehen.
+// Die Szene bekommt nur den Zustand gesagt und meldet, wen man anspricht und wo man steht.
 import * as T from './three.module.min.js';
-import { Bauer, FARBEN, deko, figur3d, lage, leinwand, leuchte, monitor, pflanze, punktstoff, regal, skyline, stuhl, tastatur, tisch, vorrat, wandbild, wolke } from './bauteile3d.js';
+import { Bauer, FARBEN, deko, figur3d, lage, leinwand, leuchte, monitor, pflanze, punktstoff, regal, stuhl, tastatur, tisch, vorrat, wandbild, wolke } from './bauteile3d.js';
+import { AGENT, CHEF, HOCH, LEITUNG, NORD, ORT_CHEF, ORT_LEITUNG, SPERRE, WEIT, baueEtage, platz, sued } from './etage.js';
+import { Grundriss, Spur, winkel } from './laufen.js';
+import { Automat } from './automat.js';
 
-const H = 2.6, BREIT = 4.6, TIEF = 4.1, { GRUND, WAND, STAHL, HELL } = FARBEN;
-const HELLIGKEIT = { arbeitet: 1, fertig: 0.95, fehler: 0.85, wartet: 0.5, aus: 0.42, da: 0.95 };
+const { GRUND, WAND, STAHL } = FARBEN, PI = Math.PI;
+const HELLIGKEIT = { arbeitet: 1, fertig: 0.95, fehler: 0.85, wartet: 0.62, aus: 0.55, da: 0.95 };
+const GEHEN = 3.3, RENNEN = 6.2, GROSS = 1.16, TRENNWAND = 1.95;
+/** Haltungen, wie sie auch über die Leitung gehen. */
+export const STEHT = 0, SITZT = 1, WINKT = 2, TANZT = 3;
 const klemme = (w, a, b) => Math.min(b, Math.max(a, w));
 const sanft = t => t * t * (3 - 2 * t);
+const TASTEN = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
 
 export class Buero3D {
-  /** Wirft einen Fehler, wenn der Browser kein 3D kann. */
-  constructor(kasten, { waehle, ruhig = false }) {
-    this.kasten = kasten; kasten.szene = this; this.waehle = waehle; this.ruhig = ruhig;
+  /** ich: Schlüssel der eigenen Person. Wirft einen Fehler, wenn der Browser kein 3D kann. */
+  constructor(kasten, { ich, ansprechen, melde = () => {}, tun = () => {}, ruhig = false }) {
+    Object.assign(this, { kasten, ich, ansprechen, melde, tun, ruhig }); kasten.szene = this;
     this.bild = kasten.querySelector('canvas'); this.schilder = kasten.querySelector('.schilder');
     this.r = new T.WebGLRenderer({ canvas: this.bild, antialias: true, powerPreference: 'high-performance' });
     this.r.setClearColor('#08080a');
     this.r.shadowMap.enabled = true; this.r.shadowMap.type = T.PCFShadowMap; this.r.shadowMap.autoUpdate = false;
-    this.szene = new T.Scene(); this.szene.fog = new T.Fog('#08080a', 48, 96);
-    this.kamera = new T.PerspectiveCamera(27, 1, 0.5, 260);
-    this.raeume = new Map(); this.boegen = new Map(); this.pulse = []; this.zeit = 0; this.an = false; this.schmutzig = true;
+    this.szene = new T.Scene(); this.szene.fog = new T.Fog('#08080a', 24, 90);
+    this.kamera = new T.PerspectiveCamera(46, 1, 0.2, 220);
+    this.raeume = new Map(); this.laeufer = new Map(); this.blasen = new Map(); this.boegen = new Map(); this.pulse = []; this.zeit = 0; this.an = false; this.schmutzig = true;
     this.linien = new T.LineBasicMaterial({ vertexColors: true });
     this.punkte = punktstoff(2.1); this.feinpunkte = punktstoff(1.7);
     this.licht();
-    this.haus = new T.Group(); this.umgebung = new T.Group(); this.szene.add(this.haus, this.umgebung);
-    this.sicht = { az: -0.95, neig: 0.75, d: 70, z: new T.Vector3(0, -2, 0) };
-    this.ziel = { az: -0.3, neig: 0.47, d: 40, z: new T.Vector3(0, -3, 0) };
-    this.maus = [0, 0]; this.fokus = null; this.frei = false; this.takte = []; this.gut = 0; this.geduld = 5; this.beruehrt = -1e9;
-    for (const art of ['pointermove', 'pointerdown', 'wheel', 'keydown']) kasten.addEventListener(art, () => { this.beruehrt = performance.now(); }, { passive: true });
+    this.etage = null; this.haus = new T.Group(); this.szene.add(this.haus);
+    // Kamera: az und neig umkreisen den Blickpunkt, d ist der Abstand
+    this.sicht = { az: 0.5, neig: 0.62, d: 26, z: new T.Vector3(0, 1.3, 2) }; this.ziel = { az: 0, neig: 0.3, d: 7.2, z: new T.Vector3(0, 1.3, 6) };
+    this.ganz = false; this.gedrueckt = new Set(); this.rennt = false; this.stick = [0, 0]; this.weg = []; this.vorhaben = null; this.gemeldet = ''; this.gemeldetUm = 0;
+    this.takte = []; this.gut = 0; this.geduld = 5; this.beruehrt = -1e9;
+    for (const art of ['pointermove', 'pointerdown', 'wheel']) kasten.addEventListener(art, () => { this.beruehrt = performance.now(); }, { passive: true });
+    this.marke = new T.Mesh(new T.RingGeometry(0.2, 0.27, 32), new T.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0, depthWrite: false })); this.marke.rotation.x = -PI / 2; this.marke.position.y = 0.02; this.szene.add(this.marke);
     this.bedienung();
     this.beobachter = new ResizeObserver(() => this.groesse());
     this.beobachter.observe(kasten);
@@ -34,10 +43,10 @@ export class Buero3D {
   }
 
   licht() {
-    this.szene.add(new T.HemisphereLight('#ffffff', '#4a4a54', 1.6));
-    const s = this.sonne = new T.DirectionalLight('#ffffff', 2.7);
+    this.szene.add(new T.HemisphereLight('#ffffff', '#4a4a54', 1.75));
+    const s = this.sonne = new T.DirectionalLight('#ffffff', 2.5);
     s.castShadow = true; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0006; s.shadow.normalBias = 0.03; s.shadow.radius = 3;
-    const kante = new T.DirectionalLight('#ffffff', 2.1);
+    const kante = new T.DirectionalLight('#ffffff', 1.7);
     kante.position.set(9, 7, -14);
     this.szene.add(s, s.target, kante);
   }
@@ -46,103 +55,68 @@ export class Buero3D {
   /** personen: [{ key, art: 'chef'|'leitung'|'agent', rolle, aussehen, status, name, titel, zeile, sitzungen }] */
   stand({ personen, notaus = false, auswahl = null, karten = [] }) {
     this.personen = personen; this.notaus = notaus; this.auswahl = auswahl; this.karten = karten;
-    const n = personen.filter(p => p.art === 'agent').length + 1, breite = this.kasten.clientWidth || this.breite || 1200, aspekt = breite / (this.kasten.clientHeight || this.hoehe || 800);
-    // Schmal: zwei Räume nebeneinander. Breit: so viele, dass das Haus ins Bild passt.
-    const reihe = aspekt < 0.95 ? (n > 14 ? 3 : 2) : klemme(Math.ceil(Math.sqrt(n * aspekt * 0.8)), 4, 9);
-    const spalten = Math.min(reihe, Math.max(aspekt < 0.95 ? 2 : 4, n));
-    const plan = JSON.stringify([spalten, n, personen.map(p => p.key)]);
-    if (plan !== this.plan) { this.plan = plan; this.baueHaus(spalten, n); }
+    // Die Plätze folgen der Reihenfolge der Einstellung, damit sie auf jedem Bildschirm gleich liegen.
+    const team = personen.filter(p => p.art === 'agent').sort((a, b) => Number(a.key.slice(1)) - Number(b.key.slice(1))), n = team.length + 1;
+    if (Math.ceil(n / 4) !== this.reihen) { this.reihen = Math.ceil(n / 4); this.baueHaus(n); }
     const da = new Set(['neu']);
-    let i = 0;
     for (const p of personen) {
       da.add(p.key);
-      const bauart = JSON.stringify([p.aussehen, p.rolle, p.art === 'agent' ? 0 : spalten]);
+      const bauart = JSON.stringify([p.aussehen, p.rolle]);
       let raum = this.raeume.get(p.key);
       if (raum && raum.bauart !== bauart) { this.entferne(p.key); raum = null; }
       if (!raum) { raum = this.neuerRaum(p); raum.bauart = bauart; this.raeume.set(p.key, raum); }
       raum.p = p;
-      raum.ziel.copy(p.art === 'agent' ? this.platz(i++) : p.art === 'leitung' ? this.ortLeitung : this.ortChef[p.rolle === 'inhaber' ? 0 : 1]);
+      const [x, q] = p.art === 'agent' ? platz(team.indexOf(p)) : p.art === 'leitung' ? ORT_LEITUNG : ORT_CHEF[p.rolle === 'inhaber' ? 0 : 1];
+      raum.ziel.set(x, 0, q);
       if (raum.neu) raum.gruppe.position.copy(raum.ziel);
       this.zeigeStatus(raum);
+      if (p.art === 'chef') { const w = this.laeufer.get(p.key); if (w && w.bauart !== JSON.stringify(p.aussehen)) this.kleideUm(w, p.aussehen); }
     }
     if (!this.raeume.has('neu')) this.raeume.set('neu', this.freierRaum());
-    const frei = this.raeume.get('neu');
-    frei.ziel.copy(this.platz(i)); if (frei.neu) frei.gruppe.position.copy(frei.ziel);
+    const frei = this.raeume.get('neu'), [fx, fz] = platz(n - 1);
+    frei.ziel.set(fx, 0, fz); if (frei.neu) frei.gruppe.position.copy(frei.ziel);
     for (const k of [...this.raeume.keys()]) if (!da.has(k)) this.entferne(k);
-    this.zeigeKarten(karten);
-    this.zeigeBoegen();
-    if (!this.frei) this.uebersicht(this.fokus);
+    for (const k of [...this.laeufer.keys()]) if (!da.has(k)) this.laeuferWeg(k);
+    this.baueGrundriss();
+    if (!this.laeufer.has(this.ich)) this.betrete();
+    this.zeigeKarten(karten); this.zeigeBoegen(); this.zeigeTafel();
     this.r.shadowMap.needsUpdate = true; this.schmutzig = true;
   }
+  person(key) { return this.personen?.find(p => p.key === key); }
 
-  platz(i) { const r = Math.floor(i / this.spalten), n = this.anzahl, inReihe = Math.min(this.spalten, n - r * this.spalten); return new T.Vector3((i - r * this.spalten - (inReihe - 1) / 2) * BREIT, -H * (2 + r), this.zAgent + r * TIEF); }
-
-  // ---------------------------------------------------------------- Haus
-  baueHaus(spalten, n) {
-    this.spalten = spalten; this.anzahl = n;
-    const schmal = this.schmal = spalten < 4, w = spalten * BREIT, cb = this.chefBreit = schmal ? w / 2 : 7.4, oben = cb * 2, ct = 4.8, lt = 4.3;
-    const reihen = Math.ceil(n / spalten), boden = this.boden = -H * (1 + reihen) - 0.3;
-    this.ortChef = [new T.Vector3(-cb / 2, 0, 0), new T.Vector3(cb / 2, 0, 0)];
-    this.ortLeitung = new T.Vector3(0, -H, (ct + lt) / 2);
-    this.zAgent = ct / 2 + lt + TIEF / 2; this.oben = oben; this.ct = ct; this.lt = lt;
-    leere(this.haus); leere(this.umgebung, [this.feinpunkte]);
-    const stoff = new T.MeshLambertMaterial({ vertexColors: true }), b = new Bauer(), punkte = [];
-    const stufe = (breite, y, z, tiefe) => b.kasten(breite, y - boden, tiefe, WAND, 0, boden, z, 0.5);
-    stufe(oben, -0.02, 0, ct); stufe(oben, -H - 0.02, this.ortLeitung.z, lt);
-    for (let r = 0; r < reihen; r++) {
-      const inReihe = Math.min(spalten, n - r * spalten), br = inReihe * BREIT, y = -H * (2 + r), z = this.zAgent + r * TIEF, darueber = r ? Math.min(spalten, n) * BREIT : oben;
-      stufe(br, y - 0.02, z, TIEF);
-      // Rückwand, soweit sie über die Terrasse darüber hinausragt
-      if (br > darueber) for (const s of [-1, 1]) { const x = (br + darueber) / 4 * s; b.kasten((br - darueber) / 2, H, 0.1, WAND, x, y, z - TIEF / 2 + 0.05, 0.5); }
-    }
-    // Neben dem Teamleiter: Sitzecke und Werkstatt
-    if (!schmal) {
-      const y = -H, z = this.ortLeitung.z, lx = -oben / 2 + 1.9, sx = oben / 2 - 1.75;
-      b.kasten(2.3, 0.3, 0.82, '#2b2b31', lx, y + 0.08, z - 1.35, 0.55).kasten(2.3, 0.42, 0.2, '#303037', lx, y + 0.38, z - 1.68, 0.55);
-      for (const s of [-1, 1]) b.kasten(0.2, 0.5, 0.82, '#303037', lx + s * 1.18, y + 0.08, z - 1.35, 0.55);
-      b.teil(new T.CylinderGeometry(0.55, 0.55, 0.05, 30), '#34343b', lage(lx, y + 0.42, z + 0.05), 0.8).kasten(0.08, 0.4, 0.08, STAHL, lx, y, z + 0.05, 0);
-      deko(b, 'pflanze', lx + 0.12, y + 0.445, z); deko(b, 'tasse', lx - 0.22, y + 0.445, z + 0.15);
-      pflanze(b, -oben / 2 + 0.45, y, z + 1.4, 1, 5);
-      this.leds = [];
-      for (let i = 0; i < 3; i++) {
-        const x = sx + (i - 1) * 0.92;
-        b.kasten(0.8, 1.72, 0.75, '#131317', x, y, z - 1.5, 0.7);
-        for (let j = 0; j < 8; j++) { b.kasten(0.68, 0.14, 0.02, '#232329', x, y + 0.14 + j * 0.19, z - 1.115, 0.25); for (let k = 0; k < 4; k++) punkte.push([x - 0.24 + k * 0.09, y + 0.21 + j * 0.19, z - 1.09, 0.25 + ((i * 7 + j * 3 + k) % 5) * 0.16]); }
-      }
-      pflanze(b, oben / 2 - 0.45, y, z + 1.4, 1.05, 8);
-    }
-    this.haus.add(b.netz(stoff), b.linien(this.linien), wolke(punkte.length ? punkte : [[0, 0, 0, 0]], this.ledstoff = punktstoff(2.6)));
-
-    // Stadt im Rücken, Meer aus Punkten zu Füßen
-    const st = skyline(boden - 0.2), stadt = st.b.netz(new T.MeshLambertMaterial({ vertexColors: true }), false);
-    this.umgebung.add(stadt, st.b.linien(this.linien), wolke(st.fenster, this.feinpunkte));
-    this.leuchtfeuer = leuchte(vorrat().schein, 2.4); this.leuchtfeuer.position.set(...st.spitze); this.umgebung.add(this.leuchtfeuer);
-    const meer = [], tiefe = this.zAgent + reihen * TIEF;
-    for (let i = 0; i < 74; i++) for (let j = 0; j < 128; j++) {
-      const x = (j - 63.5) * 0.92 + (i % 2) * 0.46, z = -11 + i * 0.86, inHaus = Math.abs(x) < w / 2 + 0.6 && z > -ct / 2 - 0.4 && z < tiefe - TIEF / 2 + 0.6;
-      const fern = Math.hypot(x / 56, (z - tiefe / 2) / 44);
-      if (!inHaus && fern < 1) meer.push([x, boden - 0.75, z, 0.75 * (1 - fern) ** 1.2]);
-    }
-    this.welle = punktstoff(2, true);
-    this.umgebung.add(wolke(meer, this.welle));
-
-    const mitte = new T.Vector3(0, boden / 2, tiefe / 2 - 2), weit = Math.max(w, oben) / 2 + 8, s = this.sonne;
-    s.position.set(mitte.x - 9, mitte.y + 22, mitte.z + 15); s.target.position.copy(mitte);
-    Object.assign(s.shadow.camera, { left: -weit, right: weit, top: weit * 0.9, bottom: -weit * 0.9, near: 1, far: 70 }); s.shadow.camera.updateProjectionMatrix();
-    this.ecken = [[-oben / 2, 2.4, -ct / 2], [oben / 2, 2.4, -ct / 2], [-oben / 2, 0, ct / 2], [oben / 2, 0, ct / 2]];
-    for (let r = 0; r < reihen; r++) { const br = Math.min(spalten, n - r * spalten) * BREIT / 2, y = -H * (2 + r), z = this.zAgent + r * TIEF; for (const q of [-1, 1]) this.ecken.push([q * br, y + H, z - TIEF / 2], [q * br, y - 0.75, z + TIEF / 2]); }
+  baueHaus(n) {
+    leere(this.haus, [this.feinpunkte]);
+    const e = this.etage = baueEtage(n, this.linien, this.feinpunkte);
+    this.haus.add(...e.teile, e.draussen);
+    this.leuchtfeuer = leuchte(vorrat().schein, 2.6); this.leuchtfeuer.position.set(...e.spitze); e.draussen.add(this.leuchtfeuer);
+    this.automat = new Automat(e.spielbild); this.tafelstand = '';
+    const s = this.sonne, w = Math.max(WEIT, e.tiefe / 2) + 2;
+    s.position.set(-9, 24, e.mitte + 13); s.target.position.set(0, 0, e.mitte);
+    Object.assign(s.shadow.camera, { left: -WEIT - 2, right: WEIT + 2, top: w, bottom: -w, near: 1, far: 75 }); s.shadow.camera.updateProjectionMatrix();
+    for (const p of [e.led, e.welle]) p.uniforms.px.value = this.feinheit ?? 1;
+    this.ecken = []; for (const x of [-WEIT, WEIT]) for (const [y, q] of [[HOCH, NORD], [0, e.rand[3]]]) this.ecken.push([x, y, q]);
+  }
+  baueGrundriss() {
+    const kaesten = [...this.etage.kaesten], rein = (liste, r) => { for (const [x, q, b, t] of liste) kaesten.push([r.ziel.x + x - b / 2, r.ziel.z + q - t / 2, r.ziel.x + x + b / 2, r.ziel.z + q + t / 2]); };
+    for (const r of this.raeume.values()) if (r.p) { rein(SPERRE[r.p.art], r); if (r.p.art === 'chef') rein(SPERRE[r.p.rolle] ?? [], r); }
+    const stand = JSON.stringify(kaesten);
+    if (stand === this.grundstand) return;
+    this.grundstand = stand; this.plan = new Grundriss(this.etage.rand, kaesten);
+    // Wurde ein Platz genau dort eingerichtet, wo man steht: einen Schritt zur Seite
+    const w = this.laeufer.get(this.ich);
+    if (w && w.h !== SITZT) { [w.x, w.z] = this.plan.naechster(w.x, w.z); this.weg = []; this.vorhaben = null; }
   }
 
   // ---------------------------------------------------------------- Räume
   neuerRaum(p) {
     const gruppe = new T.Group(), b = new Bauer(), stoff = new T.MeshLambertMaterial({ vertexColors: true }), figurstoff = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
-    const raum = { gruppe, stoff, figurstoff, hell: 0.2, ziel: new T.Vector3(), neu: true, phase: Math.random() * 9, weg: [], auf: this.ruhig ? 1 : 0 };
+    const raum = { gruppe, stoff, figurstoff, hell: 0.2, ziel: new T.Vector3(), neu: true, phase: Math.random() * 9, auf: this.ruhig ? 1 : 0, dreh: 0 };
     const bau = p.art === 'agent' ? this.agentRaum(b, p, raum) : p.art === 'leitung' ? this.leitungRaum(b, p, raum) : this.chefRaum(b, p, raum);
     const linien = raum.linien = new T.LineBasicMaterial({ vertexColors: true });
     gruppe.add(b.netz(stoff), b.linien(linien));
     // Figur
-    const f = raum.figur = figur3d(p.aussehen, figurstoff);
-    f.gruppe.position.set(bau.figur[0], 0, bau.figur[1]); f.gruppe.rotation.y = bau.dreh ?? 0.16; f.gruppe.scale.setScalar(bau.gross ?? 1.12);
+    const f = raum.figur = figur3d(p.aussehen, figurstoff); raum.sitz = bau.figur;
+    f.gruppe.position.set(bau.figur[0], 0, bau.figur[1]); f.gruppe.rotation.y = 0.16; f.gruppe.scale.setScalar(bau.gross ?? 1.12);
     gruppe.add(f.gruppe);
     // Bildschirm
     const m = bau.schirm, v = vorrat();
@@ -163,25 +137,31 @@ export class Buero3D {
       gruppe.add(raum.kegel, fleck);
     }
     // Zeichen über dem Kopf
-    raum.zeichen = leuchte(v.haken, 0.62, { addiert: false }); raum.zeichen.position.set(bau.figur[0] + 0.42, 2.28 * (bau.gross ?? 1.12) / 1.12, bau.figur[1] + 0.15);
-    raum.zeichenY = raum.zeichen.position.y;
+    raum.zeichen = leuchte(v.haken, 0.55, { addiert: false }); raum.zeichen.position.set(bau.figur[0], 2.42, bau.figur[1]); raum.zeichenY = 2.42;
     gruppe.add(raum.zeichen);
-    // Rand, der bei Auswahl leuchtet, und die Fläche zum Anklicken
+    // Rand, der bei Auswahl leuchtet, und die Fläche zum Anklicken: nur Person und Tisch, damit der Boden daneben frei bleibt
     const [br, ti] = bau.masz, y = 0.03;
     raum.rand = new T.LineLoop(new T.BufferGeometry().setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => new T.Vector3(x * (br / 2 - 0.05), y, z * (ti / 2 - 0.05)))), new T.LineBasicMaterial({ color: '#fff', transparent: true, opacity: 0 }));
-    raum.treffer = new T.Mesh(new T.BoxGeometry(br - 0.05, 2, ti), new T.MeshBasicMaterial({ visible: false })); raum.treffer.position.y = 1; raum.treffer.userData.key = p.key;
-    raum.masz = bau.masz; raum.kopfort = new T.Vector3(bau.figur[0], 1.35, bau.figur[1] + 0.4); raum.zurueck = (bau.dreh ?? 0.16);
+    raum.treffer = new T.Mesh(new T.BoxGeometry(3, 1.9, 1.7), new T.MeshBasicMaterial({ visible: false })); raum.treffer.position.set(bau.figur[0] + 0.7, 0.95, bau.figur[1] + 0.5); raum.treffer.userData.key = p.key;
+    raum.kopfort = new T.Vector3(bau.figur[0], 1.35, bau.figur[1] + 0.4); raum.davor = [bau.figur[0] + 0.95, bau.davor]; // schräg davor, damit man das Gesicht sieht
     gruppe.add(raum.rand, raum.treffer);
     raum.schild = this.neuesSchild(p.key);
     this.szene.add(gruppe);
     return raum;
+  }
+  /** Rückwand eines Platzes. Steht sie zwischen Kamera und Figur, wird sie durchsichtig. */
+  trennwand(b, raum, w, t) {
+    const m = raum.trenn = new T.Mesh(new T.PlaneGeometry(w, TRENNWAND), new T.MeshLambertMaterial({ color: '#1b1b20', transparent: true }));
+    m.position.set(0, TRENNWAND / 2, -t / 2); m.receiveShadow = true; raum.trennBreit = w; raum.gruppe.add(m);
+    const k = new Bauer().strich(0.75, [-w / 2, 0, 0], [-w / 2, TRENNWAND, 0], [w / 2, TRENNWAND, 0], [w / 2, 0, 0]).linien(raum.kante = new T.LineBasicMaterial({ vertexColors: true, transparent: true })); k.position.z = -t / 2; raum.gruppe.add(k);
   }
   wandlampe(b, x, z, wandZ, hoch = 1.86) {
     b.kasten(0.045, 0.045, z - wandZ, STAHL, x, hoch, (z + wandZ) / 2, 0.6).teil(new T.ConeGeometry(0.2, 0.17, 22, 1, true), '#e9e9ec', lage(x, hoch - 0.05, z), 0).teil(new T.ConeGeometry(0.19, 0.16, 22), '#ffffff', lage(x, hoch - 0.055, z));
     return [x, hoch - 0.13, z];
   }
   agentRaum(b, p, raum) {
-    const w = BREIT, t = TIEF, saat = Number(p.key.slice(1)) || 1;
+    const [w, t] = AGENT, saat = Number(p.key.slice(1)) || 1;
+    this.trennwand(b, raum, w, t);
     b.kasten(w, 0.03, t, GRUND, 0, -0.03, 0, 0.55);
     b.strich(0.75, [-w / 2, 0, t / 2], [w / 2, 0, t / 2]);
     // Glaswände nur aus Linien
@@ -191,10 +171,10 @@ export class Buero3D {
     pflanze(b, 1.86, 0, -1.45, 0.95, saat); b.kasten(0.95, 0.62, 0.42, '#202025', -1.72, 0, -1.72, 0.5).kasten(0.85, 0.012, 0.012, '#8a8a90', -1.72, 0.3, -1.5, 0);
     deko(b, 'buecher', -1.8, 0.62, -1.72);
     const wand = wandbild(p.rolle, saat, 1.25); wand.position.set(0.72, 1.24, -t / 2 + 0.03); raum.gruppe.add(wand); raum.wand = wand;
-    return { figur: [-0.72, -0.42], schirm, lampe: this.wandlampe(b, -0.72, -1.4, -t / 2), masz: [w, t] };
+    return { figur: [-0.72, -0.42], davor: 1.2, schirm, lampe: this.wandlampe(b, -0.72, -1.4, -t / 2, 1.8), masz: [w, t] };
   }
   chefRaum(b, p, raum) {
-    const w = this.chefBreit, t = this.ct, h = 2.55, inhaber = p.rolle === 'inhaber', eng = w < 6, z0 = -t / 2 + 0.06, punkte = [];
+    const [w, t] = CHEF, h = 2.55, inhaber = p.rolle === 'inhaber', eng = false, z0 = -t / 2 + 0.06, punkte = [];
     b.kasten(w, 0.03, t, GRUND, 0, -0.03, 0, 0.6).strich(0.9, [-w / 2, 0, t / 2], [w / 2, 0, t / 2]);
     // Fensterfront
     b.kasten(w, 0.4, 0.12, WAND, 0, 0, z0, 0.6).kasten(w, 0.09, 0.14, '#2b2b31', 0, h, z0, 0.8);
@@ -219,33 +199,34 @@ export class Buero3D {
     // Schwebende Tafeln: die Claude-Sitzungen, die gerade auf dem PC dieses Chefs laufen
     raum.tafeln = [0, 1, 2].map(i => {
       const bild = leinwand(420, 230), m = new T.Mesh(new T.PlaneGeometry(1.32, 0.723), new T.MeshBasicMaterial({ map: bild, transparent: true, opacity: 0, depthWrite: false }));
-      m.position.set((eng ? 0.1 : 0.35) + (i - 1) * (eng ? 1.2 : 1.45), eng ? 2.35 : 2.3, 0.1 + Math.abs(i - 1) * 0.12); m.rotation.set(-0.12, (1 - i) * 0.16, 0); m.visible = false; m.bild = bild;
+      m.position.set((eng ? 0.1 : 0.35) + (i - 1) * (eng ? 1.2 : 1.45), 2.5, 0.1 + Math.abs(i - 1) * 0.12); m.rotation.set(-0.12, (1 - i) * 0.16, 0); m.visible = false; m.bild = bild;
       raum.gruppe.add(m); return m;
     });
-    return { figur: [x, -0.48], schirm, gross: 1.2, masz: [w, t] };
+    return { figur: [x, -0.48], davor: 1.35, schirm, gross: 1.2, masz: [w, t] };
   }
   leitungRaum(b, p, raum) {
-    const w = this.schmal ? this.oben : 8, t = this.lt, eng = this.schmal, tb = 3.5;
+    const [w, t] = LEITUNG, tb = 3.5;
+    this.trennwand(b, raum, w, t);
     b.kasten(w, 0.03, t, '#1d1d22', 0, -0.03, 0, 0.6).strich(0.85, [-w / 2, 0, t / 2], [w / 2, 0, t / 2]);
     // Aufgabentafel an der Wand
-    const bx = eng ? -w / 2 + 1.75 : -w / 2 + 1.9;
+    const bx = -w / 2 + 1.9;
     b.kasten(2.9, 1.3, 0.06, '#101013', bx, 0.42, -t / 2 + 0.06, 0.85);
     for (const s of [-1, 1]) b.strich(0.45, [bx + s * 0.48, 0.5, -t / 2 + 0.1], [bx + s * 0.48, 1.64, -t / 2 + 0.1]);
     for (let i = 0; i < 3; i++) b.strich(0.95, [bx - 1.3 + i * 0.96, 1.58, -t / 2 + 0.1], [bx - 0.95 + i * 0.96, 1.58, -t / 2 + 0.1]);
     raum.brett = [bx, -t / 2 + 0.11]; raum.karten = new T.Group(); raum.gruppe.add(raum.karten);
-    const x = eng ? 0.05 : -0.05;
+    const x = -0.05;
     stuhl(b, x, -0.6, 1.1); tisch(b, x + 0.7, 0.2, tb, 1.02); tastatur(b, x + 0.06, 0.76, 0.32); deko(b, p.aussehen.deko, x + 0.98, 0.76, 0.46);
     const schirm = monitor(b, x + 1.75, 0.76, 0.08, 1.2, -0.17);
     pflanze(b, w / 2 - 0.55, 0, -1.35, 1.05, 12);
-    return { figur: [x, -0.46], schirm, gross: 1.16, lampe: this.wandlampe(b, x, -1.45, -t / 2), masz: [w, t] };
+    return { figur: [x, -0.46], davor: 1.3, schirm, gross: 1.16, lampe: this.wandlampe(b, x, -1.45, -t / 2, 1.82), masz: [w, t] };
   }
   freierRaum() {
-    const gruppe = new T.Group(), b = new Bauer(), w = BREIT, t = TIEF, punkte = [];
+    const gruppe = new T.Group(), b = new Bauer(), [w, t] = AGENT, punkte = [];
     b.kasten(w, 0.03, t, '#121215', 0, -0.03, 0, 0.4);
     for (let i = 0; i <= 30; i++) { const k = i / 30 - 0.5; for (const s of [-1, 1]) punkte.push([k * (w - 0.5), 0.03, s * (t / 2 - 0.25), 0.8], [s * (w / 2 - 0.25), 0.03, k * (t - 0.5), 0.8]); }
-    const raum = { gruppe, neu: true, ziel: new T.Vector3(), masz: [w, t], weg: [], auf: this.ruhig ? 1 : 0, phase: 0, kopfort: new T.Vector3(0, 0.7, 0) };
+    const raum = { gruppe, neu: true, ziel: new T.Vector3(), auf: this.ruhig ? 1 : 0, phase: 0, davor: [0, 1.1], sitz: [0, 0] };
     raum.plus = leuchte(vorrat().plus, 1.15, { addiert: false }); raum.plus.position.set(0, 0.95, 0);
-    raum.treffer = new T.Mesh(new T.BoxGeometry(w - 0.05, 1.6, t), new T.MeshBasicMaterial({ visible: false })); raum.treffer.position.y = 0.8; raum.treffer.userData.key = 'neu';
+    raum.treffer = new T.Mesh(new T.BoxGeometry(1.3, 1.6, 1), new T.MeshBasicMaterial({ visible: false })); raum.treffer.position.y = 0.8; raum.treffer.userData.key = 'neu';
     gruppe.add(b.netz(new T.MeshLambertMaterial({ vertexColors: true })), b.linien(this.linien), wolke(punkte, this.punkte), raum.plus, raum.treffer);
     raum.schild = this.neuesSchild('neu'); raum.schild.name.textContent = 'Agent einstellen'; raum.schild.classList.add('frei');
     this.szene.add(gruppe);
@@ -265,15 +246,14 @@ export class Buero3D {
     raum.schirm.material.map = { arbeitet: raum.code, fertig: v.fertig, fehler: v.fehler }[s] ?? v.aus;
     raum.schein.material.color.set(s === 'fehler' ? '#ff5a4d' : '#fff');
     raum.zielSchein = { arbeitet: 0.4, fertig: 0.42, fehler: 0.5 }[s] ?? 0;
-    const doest = s === 'wartet' && p.art === 'agent';
-    f.zu.visible = doest; f.augen.visible = !doest;
+    raum.schlaeft = s === 'wartet' && p.art === 'agent';
     f.mund.froh.visible = s === 'fertig'; f.mund.sorge.visible = s === 'fehler'; f.mund.ruhig.visible = s !== 'fertig' && s !== 'fehler';
-    raum.zeichen.visible = p.art !== 'chef' && (s === 'fertig' || s === 'fehler' || doest);
+    raum.zeichen.visible = p.art !== 'chef' && (s === 'fertig' || s === 'fehler' || raum.schlaeft);
     raum.zeichen.material.map = s === 'fehler' ? v.alarm : s === 'fertig' ? v.haken : v.schlaf;
     // Schild
     const d = raum.schild;
     d.dataset.status = p.art === 'chef' ? (p.status === 'aus' ? 'aus' : 'da') : s; d.dataset.art = p.art;
-    if (d.stand !== `${p.name}|${p.titel}|${p.zeile}`) { d.stand = `${p.name}|${p.titel}|${p.zeile}`; d.voll = p.name; d.name.textContent = d.kurz ? p.name.split(' ')[0] : p.name; d.titel.textContent = p.titel; d.zeile.textContent = p.zeile; d.setAttribute('aria-label', `${p.name}, ${p.titel}: ${p.zeile}`); }
+    if (d.stand !== `${p.name}|${p.titel}|${p.zeile}`) { d.stand = `${p.name}|${p.titel}|${p.zeile}`; d.voll = p.name; d.name.textContent = d.gezeigt = p.name; d.titel.textContent = p.titel; d.zeile.textContent = p.zeile; d.setAttribute('aria-label', `${p.name}, ${p.titel}: ${p.zeile}`); }
     d.classList.toggle('gewaehlt', p.key === this.auswahl);
     if (raum.tafeln) this.zeigeTafeln(raum, p.sitzungen ?? []);
   }
@@ -305,6 +285,19 @@ export class Buero3D {
     karten.forEach((n, sp) => { for (let i = 0; i < Math.min(n, 6); i++) b.kasten(0.36, 0.26, 0.025, ['#3a3a42', '#ffffff', '#85858d'][sp], bx - 1.13 + sp * 0.96 + (i % 2) * 0.41, 1.21 - Math.floor(i / 2) * 0.33, z + 0.015, 0.6); });
     if (b.p.length) raum.karten.add(b.netz(raum.stoff, false), b.linien(this.linien));
   }
+  /** Anzeigetafel über der Kaffeebar: wie viele gerade was tun. */
+  zeigeTafel() {
+    const zahl = s => this.personen.filter(p => p.art !== 'chef' && p.status === s).length, werte = [['Arbeiten', zahl('arbeitet')], ['Warten', zahl('wartet')], ['Fertig', zahl('fertig')], ['Fehler', zahl('fehler')]];
+    const stand = JSON.stringify([werte, this.notaus]);
+    if (stand === this.tafelstand) return;
+    this.tafelstand = stand;
+    this.etage.tafel.male((g, b, h) => {
+      g.fillStyle = '#0a0a0c'; g.fillRect(0, 0, b, h); g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 5; g.strokeRect(4, 4, b - 8, h - 8); g.textAlign = 'center';
+      const zeile = (t, x, y, staerke, groesse, farbe) => { g.font = `${staerke} ${groesse}px Overpass, "Segoe UI", sans-serif`; g.fillStyle = farbe; g.fillText(t, x, y); };
+      if (this.notaus) { zeile('Not-Aus', b / 2, 160, 760, 110, '#ff5a4d'); zeile('Alle Arbeiten sind angehalten', b / 2, 236, 520, 44, '#fff'); return; }
+      werte.forEach(([t, n], i) => { const x = b / 8 + i * b / 4; zeile(String(n), x, 178, 760, 132, t === 'Fehler' && n ? '#ff5a4d' : n ? '#fff' : '#6a6a73'); zeile(t, x, 246, 520, 40, '#a0a0a5'); });
+    });
+  }
 
   // ---------------------------------------------------------------- Lichtbögen: wer gerade für wen arbeitet
   ort(key) { const r = this.raeume.get(key); return r && r.kopfort.clone().add(r.ziel); }
@@ -313,7 +306,7 @@ export class Buero3D {
     const l = this.personen.find(p => p.art === 'leitung');
     for (const p of this.personen) {
       if (p.art !== 'agent') continue;
-      const soll = l && p.status === 'arbeitet' && !this.notaus, k = soll && `${this.plan}${p.key}`;
+      const soll = l && p.status === 'arbeitet' && !this.notaus, k = soll && `${l.key}|${this.raeume.get(p.key).ziel.toArray()}`;
       if (this.boegen.get(p.key)?.k === k) continue;
       this.bogenWeg(p.key);
       if (!soll) continue;
@@ -331,36 +324,218 @@ export class Buero3D {
     this.szene.add(licht, ...schweif); this.pulse.push({ kurve, licht, schweif, t: 0 });
   }
 
-  // ---------------------------------------------------------------- Schilder
+  // ---------------------------------------------------------------- Laufende Figuren
+  neuerLaeufer(key, ort) {
+    const p = this.person(key), w = { key, x: ort.x, z: ort.z, r: ort.r ?? PI, h: ort.h ?? STEHT, k: !!ort.k, y: 0, tempo: 0, schritt: 0, t: Math.random() * 9, gruppe: new T.Group(), stoff: new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }) };
+    const schatten = new T.Mesh(new T.CircleGeometry(0.36, 24), new T.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.42, depthWrite: false })); schatten.rotation.x = -PI / 2; schatten.position.y = 0.012; w.schatten = schatten;
+    w.gruppe.add(schatten);
+    if (key !== this.ich) { w.treffer = new T.Mesh(new T.BoxGeometry(0.9, 2, 0.9), new T.MeshBasicMaterial({ visible: false })); w.treffer.position.y = 1; w.treffer.userData.key = key; w.gruppe.add(w.treffer); }
+    this.kleideUm(w, p.aussehen); this.szene.add(w.gruppe); this.laeufer.set(key, w);
+    const raum = this.raeume.get(key); if (raum) raum.figur.gruppe.visible = false; // am Schreibtisch sitzt dann niemand
+    this.schmutzig = true; this.r.shadowMap.needsUpdate = true;
+    return w;
+  }
+  kleideUm(w, aussehen) {
+    if (w.f) { w.gruppe.remove(w.f.gruppe); leere(w.f.gruppe, [w.stoff]); }
+    w.bauart = JSON.stringify(aussehen);
+    const f = w.f = figur3d(aussehen, w.stoff, true); f.zu.visible = f.mund.sorge.visible = f.mund.froh.visible = false; f.gruppe.scale.setScalar(GROSS); w.gruppe.add(f.gruppe);
+    const b = new Bauer().teil(new T.CylinderGeometry(0.052, 0.045, 0.105, 14), '#ececef', lage(0, 0, 0)).teil(new T.TorusGeometry(0.03, 0.01, 6, 12), '#ececef', lage(0.058, 0, 0));
+    w.tasse = b.netz(w.stoff, false); w.tasse.position.set(0.05, -0.42, 0.13); w.tasse.rotation.x = 1.05; f.rechts.add(w.tasse);
+  }
+  laeuferWeg(key) {
+    const w = this.laeufer.get(key); if (!w) return;
+    this.szene.remove(w.gruppe); leere(w.gruppe); this.laeufer.delete(key);
+    const raum = this.raeume.get(key); if (raum) raum.figur.gruppe.visible = true;
+    this.schmutzig = true; this.r.shadowMap.needsUpdate = true;
+  }
+  /** Man kommt am Hauptweg herein, der Inhaber links, der Partner rechts, und blickt zum Teamleiter. */
+  betrete() {
+    if (!this.person(this.ich)) return;
+    const [x, q] = this.plan.naechster(this.person(this.ich).rolle === 'inhaber' ? -0.5 : 0.5, 6);
+    this.neuerLaeufer(this.ich, { x, z: q, r: PI }); this.ziel.z.set(x, 1.3, q);
+  }
+  /** Meldung von jemand anderem: { id, x, z, r, h, k } oder { id, weg: true }. */
+  raum(d) {
+    const key = `c${d.id}`;
+    if (key === this.ich || !this.personen) return;
+    if (d.weg) return this.laeuferWeg(key);
+    if (!this.person(key)) return;
+    const w = this.laeufer.get(key) ?? this.neuerLaeufer(key, d);
+    (w.spur ??= new Spur()).neu(d, performance.now()); w.h = d.h; w.k = d.k; this.schmutzig = true;
+  }
+  /** Alle bekannten Orte auf einmal, etwa nach dem Laden. */
+  raumStand(liste) { const da = new Set(liste.map(d => `c${d.id}`)); for (const k of [...this.laeufer.keys()]) if (k !== this.ich && !da.has(k)) this.laeuferWeg(k); liste.forEach(d => this.raum(d)); this.gemeldet = ''; }
+
+  // ---------------------------------------------------------------- Selbst laufen
+  get selbst() { return this.laeufer.get(this.ich); }
+  /** Läuft zu einem Ort. danach wird bei der Ankunft ausgeführt. */
+  laufe(x, q, danach = null) {
+    const w = this.selbst; if (!w) return;
+    this.steheAuf(); this.weg = this.plan.weg(w.x, w.z, x, q); this.vorhaben = danach; this.ganz = false; this.schmutzig = true;
+    const e = this.weg.at(-1); if (e) { this.marke.position.set(e[0], 0.02, e[1]); this.marke.material.opacity = 0.9; }
+  }
+  /** Läuft zu einer Person und spricht sie an. Beim zweiten Aufruf unterwegs geht es sofort los. */
+  geheZu(key) {
+    if (key === this.ich) return;
+    if (this.vorhaben?.key === key) { const v = this.vorhaben; this.vorhaben = null; this.weg = []; return v.tu(); }
+    const l = this.laeufer.get(key), r = this.raeume.get(key), w = this.selbst; if (!r || !w) return;
+    const tu = () => { this.wende(key); this.ansprechen(key); };
+    if (l) { const a = Math.atan2(w.x - l.x, w.z - l.z); return this.laufe(l.x + Math.sin(a) * 1.1, l.z + Math.cos(a) * 1.1, { key, tu }); }
+    this.laufe(r.ziel.x + r.davor[0], r.ziel.z + r.davor[1], { key, tu });
+  }
+  ortVon(key) { const l = this.laeufer.get(key); if (l) return [l.x, l.z]; const r = this.raeume.get(key); return r && [r.ziel.x + r.sitz[0], r.ziel.z + r.sitz[1]]; }
+  wende(key) { const o = this.ortVon(key), w = this.selbst; if (!o || !w || w.h === SITZT) return; w.soll = Math.atan2(o[0] - w.x, o[1] - w.z); const d = winkel(this.ziel.az + PI, w.soll); if (Math.abs(d) > 0.9) { this.ziel.az += d - Math.sign(d) * 0.45; this.schwenkt = true; } }
+  setze(sitz) { const w = this.selbst; this.weg = []; this.vorhaben = null; Object.assign(w, { x: sitz.x, z: sitz.z, r: sitz.r, soll: null, h: SITZT, sitz, tempo: 0 }); this.schmutzig = true; }
+  steheAuf() { const w = this.selbst; if (!w) return; if (w.h === SITZT) [w.x, w.z] = this.plan.naechster(...w.sitz.vor); w.h = STEHT; w.sitz = null; if (this.automat?.an) this.automat.ende(); }
+  geste(h) { const w = this.selbst; if (!w || w.h === SITZT) return; this.weg = []; this.vorhaben = null; w.h = w.h === h ? STEHT : h; w.gesteBis = h === WINKT ? 2.4 : Infinity; this.schmutzig = true; }
+  /** Was sich von hier aus tun lässt, das Naheliegendste zuerst. */
+  sucheTun() {
+    const w = this.selbst, e = this.etage; if (!w || !e) return null;
+    if (this.automat.an) return { id: 'automat', text: 'Spiel beenden', tu: () => this.automat.ende() };
+    if (w.h === SITZT) return { id: 'auf', text: 'Aufstehen', tu: () => this.steheAuf() };
+    let best = null, wert = 1;
+    const pruefe = (x, q, weit, id, text, tu) => { const d = Math.hypot(w.x - x, w.z - q) / weit; if (d < wert) { wert = d; best = { id, text, tu }; } };
+    for (const [key, r] of this.raeume) {
+      if (key === this.ich) continue;
+      const [x, q] = this.ortVon(key);
+      if (key === 'neu') pruefe(x, q, 1.7, key, 'Agent einstellen', () => this.ansprechen(key));
+      else if (r.p.status !== 'aus' || this.laeufer.has(key)) pruefe(x, q, 2.5, key, this.auswahl === key && key[0] === 'a' ? `${r.p.name.split(' ')[0]} schreiben` : `Mit ${r.p.name.split(' ')[0]} sprechen`, () => { this.wende(key); this.ansprechen(key); });
+    }
+    for (const [i, s] of e.sitze.entries()) if (![...this.laeufer.values()].some(l => l !== w && l.h === SITZT && Math.hypot(l.x - s.x, l.z - s.z) < 0.4)) pruefe(s.x, s.z, 1.25, `sitz${i}`, 'Hinsetzen', () => this.setze(s));
+    pruefe(...e.kaffee, 1.2, 'kaffee', w.k ? 'Tasse abstellen' : 'Kaffee holen', () => { w.k = !w.k; this.schmutzig = true; });
+    pruefe(...e.automat, 1.1, 'automat', 'Eine Runde spielen', () => { [w.x, w.z] = this.plan.naechster(...e.automat); w.soll = -PI / 2; w.h = STEHT; this.weg = []; this.automat.beginne(); });
+    return best;
+  }
+  nutze() { const t = this.sucheTun(); if (!t) return; this.weg = []; this.vorhaben = null; t.tu(); this.schmutzig = true; }
+
+  /** Eingaben auswerten und die eigene Figur bewegen. dt ist die echte Zeit. */
+  gehe(dt) {
+    const w = this.selbst; if (!w) return false;
+    let rechts = this.stick[0], vor = this.stick[1], von = [w.x, w.z];
+    for (const t of this.gedrueckt) { rechts += TASTEN[t][0]; vor += TASTEN[t][1]; }
+    const staerke = Math.min(1, Math.hypot(rechts, vor));
+    if (this.automat.an) { this.automat.takt(dt); w.tempo = 0; }
+    else if (staerke > 0.12) {
+      if (w.h !== STEHT) this.steheAuf();
+      this.weg = []; this.vorhaben = null; this.ganz = false;
+      const a = this.sicht.az + PI - Math.atan2(rechts, vor), v = (this.rennt || this.stickRennt ? RENNEN : GEHEN) * staerke * dt;
+      [w.x, w.z] = this.plan.schritt(w.x, w.z, Math.sin(a) * v, Math.cos(a) * v); w.soll = a;
+      // Die Kamera dreht sich langsam hinter die Figur, außer man läuft auf sie zu.
+      if (!this.zieht) this.ziel.az += Math.sin(winkel(this.ziel.az + PI, a)) * 0.85 * staerke * dt;
+    } else if (this.weg.length) {
+      let rest = (this.weg.length > 1 || Math.hypot(this.weg[0][0] - w.x, this.weg[0][1] - w.z) > 1.3 ? RENNEN : GEHEN) * dt;
+      while (rest > 0 && this.weg.length) {
+        const [x, q] = this.weg[0], d = Math.hypot(x - w.x, q - w.z);
+        if (d > 0.02) w.soll = Math.atan2(x - w.x, q - w.z);
+        if (d <= rest) { w.x = x; w.z = q; rest -= d; this.weg.shift(); } else { w.x += (x - w.x) / d * rest; w.z += (q - w.z) / d * rest; rest = 0; }
+      }
+      if (!this.weg.length) { const v = this.vorhaben; this.vorhaben = null; v?.tu(); }
+    }
+    if (w.h === WINKT && (w.gesteBis -= dt) <= 0) w.h = STEHT;
+    if (w.soll != null) { const d = winkel(w.r, w.soll); w.r = winkel(0, w.r + d * (1 - Math.exp(-dt * 12))); if (Math.abs(d) < 0.01) w.soll = null; }
+    w.tempo += (Math.hypot(w.x - von[0], w.z - von[1]) / Math.max(dt, 0.001) - w.tempo) * (1 - Math.exp(-dt * 14));
+    return staerke > 0.12 || this.weg.length > 0 || w.soll != null || w.tempo > 0.05 || w.h > SITZT || this.automat.an;
+  }
+  meldeOrt(jetzt) {
+    const w = this.selbst; if (!w || jetzt - this.gemeldetUm < 100) return;
+    const o = { x: +w.x.toFixed(2), z: +w.z.toFixed(2), r: +w.r.toFixed(2), h: w.h, k: w.k }, s = JSON.stringify(o);
+    if (s === this.gemeldet) return;
+    this.gemeldet = s; this.gemeldetUm = jetzt; this.melde(o);
+  }
+  bewegeLaeufer(w, dt, jetzt) {
+    if (w.spur) {
+      const o = w.spur.bei(jetzt), v = Math.hypot(o.x - w.x, o.z - w.z) / Math.max(dt, 0.001);
+      w.x = o.x; w.z = o.z; w.r = o.r; w.tempo += (Math.min(v, 9) - w.tempo) * (1 - Math.exp(-dt * 10));
+    }
+    const f = w.f, [l, r] = f.beine, zu = 1 - Math.exp(-dt * 14), lauf = Math.min(1, w.tempo / GEHEN), renn = klemme((w.tempo - GEHEN) / (RENNEN - GEHEN), 0, 1), sitzt = w.h === SITZT, g = this.ruhig ? 0 : 1;
+    w.t += dt; w.schritt += w.tempo * dt * 2.35;
+    const s = Math.sin(w.schritt), c = Math.cos(w.schritt), t = w.t, tanz = w.h === TANZT && !sitzt, takt = t * 7.4, weit = (0.62 + renn * 0.35) * lauf;
+    const nach = (o, x, z = 0, y = 0) => { o.rotation.x += (x - o.rotation.x) * zu; o.rotation.z += (z - o.rotation.z) * zu; o.rotation.y += (y - o.rotation.y) * zu; };
+    if (sitzt) { nach(l, -1.5); nach(r, -1.5); nach(l.knie, 1.42); nach(r.knie, 1.42); }
+    else if (tanz) { nach(l, -0.55 * Math.max(0, Math.sin(takt)), -0.12); nach(r, -0.55 * Math.max(0, -Math.sin(takt)), 0.12); nach(l.knie, 0.9 * Math.max(0, Math.sin(takt))); nach(r.knie, 0.9 * Math.max(0, -Math.sin(takt))); }
+    else { nach(l, -s * weit); nach(r, s * weit); nach(l.knie, Math.max(0, -c) * weit * 1.5 + 0.04); nach(r.knie, Math.max(0, c) * weit * 1.5 + 0.04); }
+    if (tanz) { nach(f.links, -0.4, -1.5 - Math.sin(takt) * 0.9); nach(f.rechts, w.k ? -1.05 : -0.4, w.k ? 0 : 1.5 - Math.sin(takt) * 0.9); }
+    else {
+      nach(f.links, sitzt ? -0.75 : s * weit * 0.95, sitzt ? 0.12 : -0.05);
+      if (w.h === WINKT && !w.k) nach(f.rechts, -0.15, 2.55 + Math.sin(t * 11) * 0.38); else if (w.k) nach(f.rechts, -1.05, -0.12); else nach(f.rechts, sitzt ? -0.75 : -s * weit * 0.95, sitzt ? -0.12 : 0.05);
+    }
+    if (w.h === WINKT && w.k) nach(f.links, -0.15, -2.55 - Math.sin(t * 11) * 0.38);
+    w.tasse.visible = w.k; f.mund.froh.visible = w.h >= WINKT; f.mund.ruhig.visible = w.h < WINKT; f.augen.scale.y = t % 4.3 > 4.18 ? 0.12 : 1;
+    const y = sitzt ? this.etage.sitze.reduce((a, b) => (Math.hypot(b.x - w.x, b.z - w.z) < Math.hypot(a.x - w.x, a.z - w.z) ? b : a)).y : 0; w.y += (y - w.y) * zu;
+    f.gruppe.position.y = w.y + (tanz ? Math.abs(Math.sin(takt)) * 0.07 : Math.abs(c) * 0.045 * lauf) * g; f.gruppe.rotation.set((0.05 + renn * 0.1) * lauf, tanz ? Math.sin(takt / 2) * 0.45 : 0, tanz ? Math.sin(takt) * 0.07 : 0);
+    // Blick zu dem, der einem gegenübersteht
+    let kopf = lauf > 0.2 ? 0 : Math.sin(t * 0.5) * 0.12 * g, nick = 0;
+    if (lauf < 0.2) { const n = this.naechster(w); if (n) { kopf = klemme(winkel(w.r, Math.atan2(n[0] - w.x, n[1] - w.z)), -0.95, 0.95); nick = 0.04; } }
+    f.kopf.rotation.y += (kopf - f.kopf.rotation.y) * zu * 0.5; f.kopf.rotation.x += (nick - f.kopf.rotation.x) * zu * 0.5; f.kopf.rotation.z = tanz ? Math.sin(takt) * 0.1 : 0;
+    w.gruppe.position.set(w.x, 0, w.z); w.gruppe.rotation.y = w.r; w.schatten.visible = !sitzt;
+  }
+  /** Ort der nächsten Person in Sprechweite. */
+  naechster(w) {
+    let best = null, weit = 2.6;
+    for (const [key, r] of this.raeume) { if (key === w.key || !r.p || (r.p.status === 'aus' && !this.laeufer.has(key))) continue; const o = this.ortVon(key), d = Math.hypot(o[0] - w.x, o[1] - w.z); if (d < weit) { weit = d; best = o; } }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- Schilder und Sprechblasen
   neuesSchild(key) {
     const d = document.createElement('button'), i = (typ, klasse) => { const e = document.createElement(typ); if (klasse) e.className = klasse; d.append(e); return e; };
     d.type = 'button'; d.className = 'schild3d';
     i('i'); const n = i('b'), t = i('span', 'rolle'), z = i('span', 'zeile');
     Object.defineProperties(d, { name: { value: n }, titel: { value: t }, zeile: { value: z } });
-    d.addEventListener('click', () => this.waehle(key)); d.addEventListener('pointerenter', () => { this.unter = key; }); d.addEventListener('pointerleave', () => { this.unter = null; });
-    d.addEventListener('focus', () => { if (d.matches(':focus-visible') && !this.fokus) this.schmutzig = true; });
+    d.dataset.fein = 'klein'; d.classList.add('weg'); d.weg = true;
+    d.addEventListener('click', () => { this.geheZu(key); this.bild.focus({ preventScroll: true }); }); d.addEventListener('pointerenter', () => { this.unter = key; }); d.addEventListener('pointerleave', () => { this.unter = null; });
     this.schilder.append(d);
     return d;
   }
-  setzeSchilder() {
-    const b = this.breite, h = this.hoehe, a = new T.Vector3(), c = new T.Vector3();
-    for (const r of this.raeume.values()) {
-      const [w, t] = r.masz, p = r.gruppe.position;
-      a.set(p.x - w / 2, p.y, p.z + t / 2).project(this.kamera); c.set(p.x + w / 2, p.y, p.z + t / 2).project(this.kamera);
-      const x1 = (a.x + 1) * b / 2, x2 = (c.x + 1) * b / 2, y = (1 - (a.y + c.y) / 2) * h / 2, breit = Math.abs(x2 - x1), d = r.schild;
-      const weg = a.z > 1 || x2 < -40 || x1 > b + 40 || y < 10 || y > h + 30 || r.auf < 0.6;
-      if (d.weg !== weg) { d.weg = weg; d.classList.toggle('weg', weg); }
-      if (weg) continue;
-      const winzig = breit < (this.schmal ? 190 : 118), max = r.plus ? 200 : Math.round(klemme(winzig ? breit : breit - 14, 60, 330)), fuer = zeichen => 46 + zeichen * 7.7, fein = winzig ? 'winzig' : max < fuer((d.voll?.length ?? 0) + d.titel.textContent.length + 1) ? 'klein' : 'voll';
-      if (d.max !== max) { d.max = max; d.style.maxWidth = `${max}px`; }
-      if (d.dataset.fein !== fein) d.dataset.fein = fein;
-      const kurz = !!d.voll && max < fuer(d.voll.length); // zu schmal für den ganzen Namen: Vorname genügt
-      if (d.kurz !== kurz) { d.kurz = kurz; if (d.voll) d.name.textContent = kurz ? d.voll.split(' ')[0] : d.voll; }
-      d.style.transform = `translate(${((x1 + x2) / 2).toFixed(1)}px, ${(y + 5).toFixed(1)}px) translateX(-50%)`;
+  /** Sprechblase über einer Person. */
+  sage(key, text, dauer = 0) {
+    if (!this.raeume.has(key) || !text) return;
+    text = text.replace(/\s+/g, ' ').trim(); if (text.length > 130) text = `${text.slice(0, 127).trimEnd()}…`;
+    this.blasen.get(key)?.e.remove();
+    const e = document.createElement('p'); e.className = 'blase'; e.textContent = text; this.schilder.append(e);
+    this.blasen.set(key, { e, breit: e.offsetWidth / 2 + 5, hoch: e.offsetHeight + 6, bis: performance.now() + (dauer || 3200 + text.length * 55) }); this.schmutzig = true;
+  }
+  setzeSchilder(jetzt) {
+    const b = this.breite, h = this.hoehe, v = this.v ??= new T.Vector3(), liste = [];
+    for (const [key, r] of this.raeume) {
+      const w = this.laeufer.get(key), p = r.gruppe.position;
+      if (w) v.set(w.x, w.y + 2.12, w.z); else v.set(p.x + r.sitz[0], r.plus ? 1.6 : r.zeichen.visible ? 2.78 : 2.2, p.z + r.sitz[1]);
+      const weit = v.distanceTo(this.kamera.position); v.project(this.kamera);
+      liste.push({ key, r, weit, x: (v.x + 1) * b / 2, y: (1 - v.y) * h / 2, vorn: v.z < 1 });
     }
+    liste.sort((p, q) => p.weit - q.weit);
+    const belegt = [], reden = [];
+    for (const { key, r, weit, x, y, vorn } of liste) {
+      const d = r.schild, blase = this.blasen.get(key), max = this.ganz ? 90 : 19;
+      const fein = weit > (this.ganz ? 0 : 12) ? 'winzig' : weit > 7.5 ? 'klein' : 'voll', name = fein === 'winzig' && d.voll ? d.voll.split(' ')[0] : d.voll ?? 'Agent einstellen';
+      const halb = fein === 'winzig' || r.plus ? 20 + name.length * 3.6 : klemme(24 + Math.max(name.length * 7.8 + (fein === 'voll' ? d.titel.textContent.length * 7 : 0), d.zeile.textContent.length * 6.6) / 2, 50, 165), hoch = fein === 'winzig' || r.plus ? 26 : 50;
+      const k = [x - halb, y - hoch, x + halb, y], frei = !belegt.some(q => k[0] < q[2] && k[2] > q[0] && k[1] < q[3] && k[3] > q[1]);
+      const weg = !vorn || weit > max || (key === this.ich && !this.ganz) || x < -30 || x > b + 30 || y < 12 || y > (this.ganz ? h + 20 : h - 130) || (!this.ganz && weit < this.sicht.d * 0.72) || r.auf < 0.6 || !frei;
+      if (d.weg !== weg) { d.weg = weg; d.classList.toggle('weg', weg); d.tabIndex = weg ? -1 : 0; }
+      if (!weg) {
+        belegt.push(k);
+        if (d.dataset.fein !== fein) d.dataset.fein = fein;
+        if (d.gezeigt !== name) { d.gezeigt = name; d.name.textContent = name; }
+        d.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+      }
+      if (blase) {
+        if (jetzt > blase.bis) { blase.e.classList.add('zu'); if (jetzt > blase.bis + 350) { blase.e.remove(); this.blasen.delete(key); } }
+        const rand = Math.min(blase.breit + 3, b / 2), bx = klemme(x, rand, b - rand); let q = weg ? y : y - hoch - 8;
+        for (const o of reden) if (bx - blase.breit < o[2] && bx + blase.breit > o[0] && q - blase.hoch < o[3] && q > o[1]) q = o[1];
+        const zeigt = vorn && weit < (this.ganz ? 90 : 26) && x > -150 && x < b + 150 && q - blase.hoch > 4;
+        blase.e.hidden = !zeigt;
+        if (zeigt) { reden.push([bx - blase.breit, q - blase.hoch, bx + blase.breit, q]); blase.e.style.transform = `translate(${bx.toFixed(1)}px, ${q.toFixed(1)}px) translate(-50%, -100%)`; }
+      }
+    }
+    if (this.ganz !== this.ganzStand) { this.ganzStand = this.ganz; this.kasten.querySelector('#w-ganz')?.setAttribute('aria-pressed', this.ganz); }
+    if (!this.unterwegs && this.selbst?.tempo > 1) { this.unterwegs = true; setTimeout(() => this.kasten.querySelector('.anleitung')?.classList.add('fort'), 2500); }
+    if (jetzt - (this.gesucht ?? 0) < 100) return;
+    this.gesucht = jetzt;
+    const t = this.ganz ? null : this.sucheTun(), s = t ? `${t.id}|${t.text}` : '';
+    if (s !== this.tunstand) { this.tunstand = s; this.unterE = t?.id; this.tun(t); }
   }
 
-  // ---------------------------------------------------------------- Kamera
+  // ---------------------------------------------------------------- Kamera und Bedienung
   /** Rückt so weit weg, dass alle Punkte ins Bild passen. */
   passe(punkte, az, neig, rand = 0.95, oben = 0) {
     const fy = Math.tan(this.kamera.fov * Math.PI / 360), fx = fy * this.kamera.aspect, vor = new T.Vector3(-Math.sin(az) * Math.cos(neig), -Math.sin(neig), -Math.cos(az) * Math.cos(neig));
@@ -375,89 +550,100 @@ export class Buero3D {
     }
     return { d, z };
   }
-  uebersicht(key = null, sofort = false) {
-    if (!this.ecken || !this.breite) return;
-    const r = key && this.raeume.get(key);
-    this.fokus = r ? key : null; this.frei = false;
-    const schmal = this.kamera.aspect < 0.95, az = r ? -0.2 : schmal ? -0.16 : -0.3, neig = r ? 0.34 : schmal ? 0.56 : 0.46;
-    let punkte = this.ecken;
-    if (r) { const [w, t] = r.masz, z = r.ziel, b = Math.min(w, 5.2) / 2; punkte = []; for (const x of [-b, b]) for (const y of [-0.45, 2.15]) for (const q of [-t / 2, t / 2]) punkte.push([z.x + x, z.y + y, z.z + q]); }
-    Object.assign(this.ziel, { az, neig }, this.passe(punkte, az, neig, r ? 0.9 : 0.965, schmal && !r ? -0.24 : 0)); // am Handy bleibt unten Platz für die Knöpfe
-    this.weiteste = r ? this.weiteste ?? this.ziel.d : this.ziel.d;
-    if (sofort) { Object.assign(this.sicht, { az, neig, d: this.ziel.d }); this.sicht.z.copy(this.ziel.z); }
-    this.schmutzig = true;
+  /** Von oben auf alles schauen oder zurück zur Figur. */
+  uebersicht(an = !this.ganz) {
+    this.ganz = an; this.schmutzig = true;
+    if (!an) { this.ziel.neig = 0.3; this.ziel.d = 7.2; return; }
+    this.weg = []; this.ziel.az = this.sicht.az - winkel(0, this.sicht.az); this.ziel.neig = 0.86; this.passeGanz();
   }
-  naeher(faktor) { this.frei = true; this.ziel.d = klemme(this.ziel.d * faktor, 5, (this.weiteste ?? 60) * 1.35); this.schmutzig = true; }
-  schiebe(dx, dy) {
-    const m = this.sicht.d * Math.tan(this.kamera.fov * Math.PI / 360) * 2 / this.hoehe, z = this.ziel.z, az = this.sicht.az;
-    z.x = klemme(z.x - Math.cos(az) * dx * m, -14, 14); z.z += Math.sin(az) * dx * m;
-    // Senkrecht der Treppe folgen: nach unten heißt auch nach vorn.
-    const s = dy * m * 0.72; z.y = klemme(z.y + s, this.boden, 3); z.z = klemme(z.z - s * TIEF / H, -3, this.zAgent + 30);
-    this.frei = true; this.schmutzig = true;
-  }
+  passeGanz() { if (this.ecken && this.breite) { const p = this.passe(this.ecken, this.ziel.az, this.ziel.neig, 0.97); this.ziel.d = p.d; this.ganzOrt = p.z; } }
+  naeher(faktor) { if (this.ganz) { if (faktor < 1) this.uebersicht(false); return; } this.ziel.d = klemme(this.ziel.d * faktor, 2.6, 22); this.schmutzig = true; }
+  drehe(dx, dy) { this.schwenkt = false; this.ziel.az -= dx * 0.0052; this.ziel.neig = klemme(this.ziel.neig + dy * 0.0042, 0.02, 1.35); this.schmutzig = true; }
   bedienung() {
     const b = this.bild, finger = new Map();
-    let weg = 0, abstand = 0, taste = 0;
+    let weg = 0, abstand = 0, taste = 0, blickt = 0;
     const strahl = new T.Raycaster(), wo = e => { const k = b.getBoundingClientRect(); return new T.Vector2((e.clientX - k.left) / k.width * 2 - 1, 1 - (e.clientY - k.top) / k.height * 2); };
-    this.treffe = e => { strahl.setFromCamera(wo(e), this.kamera); return strahl.intersectObjects([...this.raeume.values()].map(r => r.treffer), false)[0]?.object.userData.key ?? null; };
+    this.treffe = e => { strahl.setFromCamera(wo(e), this.kamera); const l = [...this.laeufer].filter(([k]) => k !== this.ich); return strahl.intersectObjects([...l.map(([, w]) => w.treffer), ...[...this.raeume].filter(([k]) => k !== this.ich && !this.laeufer.has(k)).map(([, r]) => r.treffer)], false)[0]?.object.userData.key ?? null; };
+    const boden = hoch => { const p = strahl.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -hoch), new T.Vector3()); return p && Math.abs(p.x) < WEIT && p.z > NORD && p.z < this.etage.rand[3] ? p : null; };
+    const klick = e => {
+      const key = this.treffe(e); if (key) return this.geheZu(key);
+      const s = boden(0.42), sitz = s && this.etage.sitze.find(q => Math.hypot(q.x - s.x, q.z - s.z) < 0.5);
+      if (sitz) return this.laufe(...sitz.vor, { key: 'sitz', tu: () => this.setze(sitz) });
+      const p = boden(0); if (p) this.laufe(p.x, p.z);
+    };
     b.addEventListener('contextmenu', e => e.preventDefault());
     b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); finger.set(e.pointerId, [e.clientX, e.clientY]); if (finger.size === 1) { weg = 0; taste = e.button; } abstand = 0; });
     b.addEventListener('pointermove', e => {
-      const k = b.getBoundingClientRect(); this.maus = [(e.clientX - k.left) / k.width - 0.5, (e.clientY - k.top) / k.height - 0.5];
       const f = finger.get(e.pointerId);
-      if (!f) { if (e.pointerType === 'mouse') { this.unter = this.treffe(e); b.style.cursor = this.unter ? 'pointer' : 'grab'; } return; }
+      if (!f) { if (e.pointerType === 'mouse' && e.timeStamp - blickt > 60 && this.etage) { blickt = e.timeStamp; const u = this.treffe(e); if (u !== this.unter) { this.unter = u; this.schmutzig = true; b.style.cursor = u ? 'pointer' : 'grab'; } } return; }
       const dx = e.clientX - f[0], dy = e.clientY - f[1];
       f[0] = e.clientX; f[1] = e.clientY; weg += Math.abs(dx) + Math.abs(dy);
       if (weg < 6) return;
-      if (finger.size === 2) {
-        const [p, q] = [...finger.values()], neu = Math.hypot(p[0] - q[0], p[1] - q[1]);
-        if (abstand) this.naeher(abstand / neu);
-        abstand = neu; this.schiebe(dx / 2, dy / 2);
-      } else if (taste === 2 || e.shiftKey || taste === 1) this.schiebe(dx, dy);
-      else { this.frei = true; b.style.cursor = 'grabbing'; this.ziel.az = klemme(this.ziel.az - dx * 0.0042, -1.15, 1.15); if (e.pointerType === 'mouse') this.ziel.neig = klemme(this.ziel.neig + dy * 0.0035, 0.14, 1.3); else this.schiebe(0, dy); this.schmutzig = true; }
+      if (finger.size === 2) { const [p, q] = [...finger.values()], neu = Math.hypot(p[0] - q[0], p[1] - q[1]); if (abstand) this.naeher(abstand / neu); abstand = neu; }
+      else { this.zieht = true; b.style.cursor = 'grabbing'; this.drehe(dx, dy); }
     });
-    const los = e => { if (!finger.delete(e.pointerId)) return; abstand = 0; if (e.type === 'pointerup' && weg < 6 && !finger.size && taste === 0) { const k = this.treffe(e); this.waehle(k); } };
+    const los = e => { if (!finger.delete(e.pointerId)) return; abstand = 0; if (!finger.size) { this.zieht = false; b.style.cursor = 'grab'; } if (e.type === 'pointerup' && weg < 6 && !finger.size && taste === 0 && this.etage) klick(e); };
     b.addEventListener('pointerup', los); b.addEventListener('pointercancel', los);
-    b.addEventListener('pointerleave', () => { this.unter = null; this.maus = [0, 0]; });
+    b.addEventListener('pointerleave', () => { this.unter = null; });
     b.addEventListener('wheel', e => { e.preventDefault(); this.naeher(Math.exp(klemme(e.deltaY, -240, 240) * 0.0011)); }, { passive: false });
-    b.addEventListener('keydown', e => {
-      const s = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
-      if (s) this.schiebe(...s); else if (e.key === '+') this.naeher(0.85); else if (e.key === '-') this.naeher(1.18); else if (e.key === 'Escape') this.waehle(null); else return;
+    // Tasten gelten auf der ganzen Seite, nur nicht beim Schreiben und in Dialogen.
+    const schreibt = e => e.target.closest?.('input, textarea, select, dialog') || document.querySelector('dialog[open]');
+    addEventListener('keydown', e => {
+      if (!this.an || !this.sichtbar || e.ctrlKey || e.metaKey || e.altKey || schreibt(e)) return;
+      this.beruehrt = performance.now(); this.rennt = e.shiftKey; this.schmutzig = true;
+      if (TASTEN[e.code]) { if (this.automat?.an) { if (!e.repeat) this.automat.lenke(TASTEN[e.code][0]); } else this.gedrueckt.add(e.code); }
+      else if (e.repeat) return;
+      else if (e.code === 'KeyE') this.nutze();
+      else if (e.key === '1') this.geste(WINKT); else if (e.key === '2') this.geste(TANZT);
+      else if (e.key === '+') this.naeher(0.8); else if (e.key === '-') this.naeher(1.25);
+      else if (e.key === 'Escape') { if (this.automat?.an) this.automat.ende(); else if (this.ganz) this.uebersicht(false); else this.ansprechen(null); }
+      else return;
       e.preventDefault();
     });
+    addEventListener('keyup', e => { this.gedrueckt.delete(e.code); this.rennt = e.shiftKey; });
+    addEventListener('focusin', e => { if (schreibt(e)) this.gedrueckt.clear(); });
+    addEventListener('blur', () => { this.gedrueckt.clear(); this.rennt = false; });
     b.addEventListener('webglcontextlost', e => { e.preventDefault(); this.verloren = true; }); b.addEventListener('webglcontextrestored', () => { this.verloren = false; this.r.shadowMap.needsUpdate = true; this.schmutzig = true; });
   }
 
   // ---------------------------------------------------------------- Bild
+  stoffe() { return [this.punkte, this.feinpunkte, this.etage?.welle, this.etage?.led].filter(Boolean); }
   groesse() {
     const b = this.kasten.clientWidth, h = this.kasten.clientHeight;
     this.sichtbar = !!(b && h);
     if (!this.sichtbar) return;
-    const vorher = this.breite; this.breite = b; this.hoehe = h;
+    this.breite = b; this.hoehe = h;
     this.feinste = Math.min(devicePixelRatio || 1, 2); this.feinheit ??= this.feinste;
     this.r.setPixelRatio(this.feinheit); this.r.setSize(b, h, false);
-    for (const p of [this.punkte, this.feinpunkte, this.welle, this.ledstoff]) if (p) p.uniforms.px.value = this.feinheit;
-    this.kamera.aspect = b / h; this.kamera.updateProjectionMatrix();
-    if (this.personen) { this.stand({ personen: this.personen, notaus: this.notaus, auswahl: this.auswahl, karten: this.karten }); if (!vorher && this.ruhig) this.uebersicht(this.fokus, true); }
+    for (const p of this.stoffe()) p.uniforms.px.value = this.feinheit;
+    this.kamera.aspect = b / h; this.kamera.fov = b < h * 0.95 ? 58 : 46; this.kamera.updateProjectionMatrix();
+    if (this.ganz) this.passeGanz();
     this.schmutzig = true;
   }
-  starte() { if (this.an) return; this.an = true; this.letzte = performance.now(); this.groesse(); requestAnimationFrame(this.schleife); }
-  halte() { this.an = false; }
+  starte() { if (this.an) return; this.an = true; this.letzte = performance.now(); this.gemeldet = ''; this.groesse(); requestAnimationFrame(this.schleife); }
+  halte() { this.an = false; this.gedrueckt.clear(); this.stick = [0, 0]; }
   /** Übersetzt die Farbprogramme nebenher, damit das erste Bild die Seite nicht anhält. */
-  bereite() { this.groesse(); return Promise.race([this.r.compileAsync(this.szene, this.kamera).catch(() => {}), new Promise(f => setTimeout(f, 6000))]); }
+  /** Übersetzt die Zeichenprogramme vorab. Die eigene Abfrage statt compileAsync verträgt es, wenn dabei ein Raum neu gebaut wird. */
+  async bereite() {
+    this.groesse(); this.r.compile(this.szene, this.kamera);
+    for (const ende = performance.now() + 6000; performance.now() < ende && !this.r.info.programs.every(p => p.isReady());) await new Promise(f => setTimeout(f, 20));
+  }
   schleife(jetzt) {
     if (!this.an) return;
     requestAnimationFrame(this.schleife);
     this.messe((jetzt - (this.takt ?? jetzt)) / 1000); this.takt = jetzt;
-    if (this.verloren || !this.sichtbar || !this.personen || (this.ruhig && !this.schmutzig)) { this.letzte = jetzt; return; }
+    if (this.verloren || !this.sichtbar || !this.personen || (this.ruhig && !this.schmutzig && !this.blasen.size)) { this.letzte = jetzt; return; }
     // Höchstens gut 60 Bilder je Sekunde, halb so viele, solange jemand in einem anderen Fenster arbeitet.
     if (jetzt - this.letzte < (document.hasFocus() || jetzt - this.beruehrt < 2000 ? 12 : 30)) return;
     const dt = Math.min(0.25, (jetzt - this.letzte) / 1000);
     this.letzte = jetzt; this.schmutzig = false;
     if (!this.ruhig) this.zeit += dt;
-    this.bewege(this.ruhig ? 9 : dt);
+    const uhr = performance.now(), rege = this.gehe(dt);
+    for (const w of this.laeufer.values()) this.bewegeLaeufer(w, dt, uhr);
+    this.bewege(this.ruhig ? 9 : dt, dt);
+    if (this.ruhig && (rege || this.laeufer.size > 1)) this.schmutzig = true;
     this.r.render(this.szene, this.kamera);
-    this.setzeSchilder();
+    this.setzeSchilder(uhr); this.meldeOrt(uhr);
     if (!this.gezeigt) { this.gezeigt = true; this.kasten.classList.remove('laedt'); }
   }
   /** Schafft der Rechner es nicht flüssig, wird das Bild etwas gröber gerechnet, und wieder feiner, sobald Luft ist. */
@@ -472,18 +658,24 @@ export class Buero3D {
     else if (mittel < 0.0185 && fein < this.feinste && ++this.gut >= this.geduld) { this.gut = 0; this.erhoeht = true; fein = Math.min(this.feinste, fein / 0.8); }
     if (fein === this.feinheit) return;
     this.feinheit = fein; this.r.setPixelRatio(fein); this.schmutzig = true;
-    for (const p of [this.punkte, this.feinpunkte, this.welle, this.ledstoff]) p.uniforms.px.value = Math.max(1, fein);
+    for (const p of this.stoffe()) p.uniforms.px.value = Math.max(1, fein);
   }
-  bewege(dt) {
-    const zu = k => 1 - Math.exp(-dt * k), t = this.zeit, s = this.sicht, z = this.ziel, tempo = zu(this.frei ? 9 : 2.6);
-    s.az += (z.az - s.az) * tempo; s.neig += (z.neig - s.neig) * tempo; s.d += (z.d - s.d) * tempo; s.z.lerp(z.z, tempo);
-    this.schwenk = (this.schwenk ?? 0) + ((this.ruhig || this.frei ? 0 : Math.sin(t * 0.16) * 0.022 + this.maus[0] * 0.07) - (this.schwenk ?? 0)) * zu(2);
-    const az = s.az + this.schwenk, ne = s.neig;
-    this.kamera.position.set(s.z.x + Math.sin(az) * Math.cos(ne) * s.d, s.z.y + Math.sin(ne) * s.d, s.z.z + Math.cos(az) * Math.cos(ne) * s.d);
+  bewege(dt, echt) {
+    const zu = k => 1 - Math.exp(-dt * k), t = this.zeit, s = this.sicht, z = this.ziel, e = this.etage, w = this.selbst;
+    if (this.ganz) z.z.copy(this.ganzOrt); else if (this.automat.an) z.z.set(e.automat[0] - 0.9, 1.35, e.automat[1]); else if (w) z.z.set(w.x, 1.42 + w.y, w.z);
+    // Der Blickpunkt folgt dicht, damit die Figur beim Rennen im Bild bleibt; nach einem Wechsel gleitet er.
+    if (this.ganz !== this.warGanz) { this.warGanz = this.ganz; this.gleitet = 1; } this.gleitet = Math.max(0, (this.gleitet ?? 1) - echt / 1.3);
+    const folge = zu(3 + 11 * (1 - this.gleitet)), dreh = zu(this.zieht ? 22 : this.schwenkt ? 2.8 : 7); if (Math.abs(z.az - s.az) < 0.01) this.schwenkt = false;
+    s.z.lerp(z.z, folge); s.az += (z.az - s.az) * dreh; s.neig += ((this.automat.an ? 0.12 : z.neig) - s.neig) * dreh; s.d += ((this.automat.an ? 1.75 : z.d) - s.d) * zu(5);
+    const az = s.az = this.automat.an ? s.az + winkel(s.az, PI / 2) * zu(6) : s.az, ne = s.neig;
+    if (this.automat.an) z.az = az;
+    this.kamera.position.set(s.z.x + Math.sin(az) * Math.cos(ne) * s.d, Math.max(0.35, s.z.y + Math.sin(ne) * s.d), s.z.z + Math.cos(az) * Math.cos(ne) * s.d);
     this.kamera.lookAt(s.z); this.kamera.updateMatrixWorld();
-    this.szene.fog.near = s.d + 8; this.szene.fog.far = s.d + 62;
-    this.welle.uniforms.zeit.value = t; this.ledstoff.uniforms.hell.value = this.notaus ? 0.2 : 0.75 + 0.25 * Math.sin(t * 7) * Math.sin(t * 2.3);
+    this.szene.fog.near = s.d + 16; this.szene.fog.far = s.d + 78;
+    if (w) w.gruppe.visible = !(this.automat.an) && s.d > 1.2;
+    e.welle.uniforms.zeit.value = t; e.led.uniforms.hell.value = this.notaus ? 0.2 : 0.75 + 0.25 * Math.sin(t * 7) * Math.sin(t * 2.3);
     this.leuchtfeuer.material.opacity = 0.35 + 0.65 * Math.max(0, Math.sin(t * 1.6)) ** 6;
+    this.marke.material.opacity = this.weg.length ? 0.6 + 0.3 * Math.sin(t * 8) : Math.max(0, this.marke.material.opacity - echt * 3);
 
     let i = 0;
     for (const r of this.raeume.values()) {
@@ -492,7 +684,7 @@ export class Buero3D {
       if (!r.neu && r.gruppe.position.distanceToSquared(r.ziel) > 1e-5) { r.gruppe.position.lerp(r.ziel, zu(5)); this.r.shadowMap.needsUpdate = true; }
       r.neu = false;
       if (r.plus) { r.plus.position.y = 0.95 + Math.sin(t * 1.4) * 0.05; const g = this.unter === 'neu' ? 1.4 : 1.15; r.plus.scale.setScalar(r.plus.scale.x + (g - r.plus.scale.x) * zu(8)); continue; }
-      this.bewegeRaum(r, t, zu);
+      this.bewegeRaum(r, t, zu, w);
     }
     for (const b of this.boegen.values()) { b.t = (b.t + dt * 0.34) % 1; const k = sanft(b.t); b.kurve.getPoint(k, b.licht.position); b.licht.material.opacity = Math.sin(Math.PI * b.t) ** 0.6; }
     this.pulse = this.pulse.filter(p => {
@@ -503,27 +695,45 @@ export class Buero3D {
       return true;
     });
   }
-  bewegeRaum(r, t, zu) {
-    const f = r.figur, q = t + r.phase, unter = this.unter === r.p.key, gewaehlt = this.auswahl === r.p.key;
+  /** Verdeckt die Rückwand dieses Platzes gerade die eigene Figur? */
+  verdeckt(r, w) {
+    if (this.ganz || !w) return false;
+    const k = this.kamera.position, wz = r.gruppe.position.z - LEITUNG[1] / 2 * (r.p.art === 'leitung') - AGENT[1] / 2 * (r.p.art === 'agent');
+    if ((k.z - wz) * (w.z - wz) >= 0 || k.z < wz) return false;
+    const q = (wz - w.z) / (k.z - w.z), x = w.x + (k.x - w.x) * q, y = 0.3 + (k.y - 0.3) * q;
+    return y < TRENNWAND + 0.3 && Math.abs(x - r.gruppe.position.x) < r.trennBreit / 2 + 0.4;
+  }
+  bewegeRaum(r, t, zu, w) {
+    const f = r.figur, q = t + r.phase, unter = this.unter === r.p.key || this.unterE === r.p.key, gewaehlt = this.auswahl === r.p.key;
     r.hell += (Math.min(1.12, r.zielHell + (unter ? 0.18 : 0)) - r.hell) * zu(3.2);
     r.stoff.color.setScalar(0.42 + r.hell * 0.58); r.figurstoff.color.setScalar(0.4 + r.hell * 0.6); r.linien.color.setScalar(0.45 + r.hell * 0.65);
     if (r.wand) r.wand.material.opacity = 0.3 + r.hell * 0.7;
-    if (r.kegel) { r.kegel.material.opacity = klemme((r.hell - 0.45) * 1.7, 0.04, 1); r.fleck.material.opacity = klemme((r.hell - 0.42) * 0.42, 0.01, 0.3); }
+    if (r.trenn) { const o = r.trenn.material.opacity += ((this.verdeckt(r, w) ? 0.12 : 1) - r.trenn.material.opacity) * zu(9); r.wand && (r.wand.material.opacity = (0.3 + r.hell * 0.7) * o); r.kante.opacity = 0.15 + o * 0.85; r.kante.color.copy(r.linien.color); r.trenn.material.color.setScalar(0.35 + r.hell * 0.65).multiply(r.trennfarbe ??= new T.Color('#24242a')); }
+    const vor = r.trenn ? r.trenn.material.opacity : 1;
+    if (r.kegel) { r.kegel.material.opacity = vor * klemme((r.hell - 0.45) * 1.7, 0.04, 1); r.fleck.material.opacity = klemme((r.hell - 0.42) * 0.42, 0.01, 0.3); }
     if (r.stehlicht) r.stehlicht.material.opacity = klemme(r.hell - 0.42, 0, 1) * 0.75;
     r.schein.material.opacity += (r.zielSchein * (1 + 0.08 * Math.sin(q * 5)) - r.schein.material.opacity) * zu(4);
     r.rand.material.opacity += ((gewaehlt ? 1 : unter ? 0.7 : 0) - r.rand.material.opacity) * zu(9);
-    // Bewegung der Figur
-    const k = f.kopf, doest = f.zu.visible, wach = r.tippt, aus = r.p.status === 'aus';
-    const nickX = doest ? 0.3 + Math.sin(q * 0.9) * 0.05 : wach ? 0.06 + Math.sin(q * 1.3) * 0.035 : -0.08 + (aus ? 0 : Math.sin(q * 0.8) * 0.02);
-    const nickY = doest ? 0 : wach ? 0.16 + Math.max(-0.2, Math.sin(q * 0.42)) * 0.24 : aus ? 0 : Math.sin(q * 0.37) * 0.14, nickZ = doest ? 0.1 : Math.sin(q * 0.55) * 0.02;
-    const w = zu(6); k.rotation.x += (nickX - k.rotation.x) * w; k.rotation.y += (nickY - k.rotation.y) * w; k.rotation.z += (nickZ - k.rotation.z) * w;
+    const da = !(r.p.art === 'chef' && (r.p.status === 'aus' || this.laeufer.has(r.p.key))); // wer herumläuft oder weg ist, sitzt nicht am Tisch
+    if (f.gruppe.visible !== da) { f.gruppe.visible = da; this.r.shadowMap.needsUpdate = true; }
+    if (!da) { if (r.tafeln) this.bewegeTafeln(r, q, zu); return; }
+    // Wer angesprochen werden kann, schaut auf. Auch wer gerade döst.
+    const px = r.gruppe.position.x + r.sitz[0], pz = r.gruppe.position.z + r.sitz[1]; let nah = null, weit = r.p.status === 'aus' ? 0 : 3.4;
+    for (const l of this.laeufer.values()) { const d = Math.hypot(l.x - px, l.z - pz); if (d < weit) { weit = d; nah = l; } }
+    const k = f.kopf, doest = r.schlaeft && !nah, wach = r.tippt && !nah, aus = r.p.status === 'aus';
+    f.zu.visible = doest; f.augen.visible = !doest;
+    const blick = nah ? klemme(winkel(0.16, Math.atan2(nah.x - px, nah.z - pz)), -1.1, 1.1) : 0;
+    const nickX = nah ? -0.1 : doest ? 0.3 + Math.sin(q * 0.9) * 0.05 : wach ? 0.06 + Math.sin(q * 1.3) * 0.035 : -0.08 + (aus ? 0 : Math.sin(q * 0.8) * 0.02);
+    const nickY = nah ? blick : doest ? 0 : wach ? 0.16 + Math.max(-0.2, Math.sin(q * 0.42)) * 0.24 : aus ? 0 : Math.sin(q * 0.37) * 0.14, nickZ = doest ? 0.1 : Math.sin(q * 0.55) * 0.02;
+    const m = zu(6); k.rotation.x += (nickX - k.rotation.x) * m; k.rotation.y += (nickY - k.rotation.y) * m; k.rotation.z += (nickZ - k.rotation.z) * m;
     f.gruppe.scale.y = f.gruppe.scale.x * (1 + Math.sin(q * 1.7) * 0.006);
     f.links.rotation.x = wach ? -0.03 + Math.sin(q * 21) * 0.05 : 0; f.rechts.rotation.x = wach ? -0.03 + Math.sin(q * 24.5 + 1) * 0.05 : 0;
     f.augen.scale.y = q % 4.7 > 4.58 ? 0.12 : 1;
-    if (wach) r.code.offset.y = (r.code.offset.y - 0.0016 - 0.0012 * Math.sin(q * 2)) % 1;
-    if (r.zeichen.visible) { r.zeichen.position.y = r.zeichenY + Math.sin(q * 1.9) * 0.045; r.zeichen.material.opacity = doest ? 0.45 + 0.35 * Math.sin(q * 1.4) : 1; }
-    if (r.tafeln) r.tafeln.forEach((m, j) => { m.material.opacity += ((m.zeigt ? 1 : 0) - m.material.opacity) * zu(5); if (!m.zeigt && m.material.opacity < 0.02) m.visible = false; m.position.y += ((this.chefBreit < 6 ? 2.45 : 2.52) + Math.sin(q * 1.1 + j) * 0.03 - m.position.y) * w; });
+    if (r.tippt) r.code.offset.y = (r.code.offset.y - 0.0016 - 0.0012 * Math.sin(q * 2)) % 1;
+    if (r.zeichen.visible) { r.zeichen.position.y = r.zeichenY + Math.sin(q * 1.9) * 0.045; r.zeichen.material.opacity = vor * (doest ? 0.45 + 0.35 * Math.sin(q * 1.4) : r.schlaeft ? 0 : 1); }
+    if (r.tafeln) this.bewegeTafeln(r, q, zu);
   }
+  bewegeTafeln(r, q, zu) { r.tafeln.forEach((m, j) => { m.material.opacity += ((m.zeigt ? 1 : 0) - m.material.opacity) * zu(5); if (!m.zeigt && m.material.opacity < 0.02) m.visible = false; m.position.y += (2.6 + Math.sin(q * 1.1 + j) * 0.03 - m.position.y) * zu(6); }); }
 }
 const V3 = p => new T.Vector3(...p);
 /** Gibt den Speicher der Grafikkarte wieder frei. */

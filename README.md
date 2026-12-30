@@ -1,6 +1,6 @@
 # Unser Büro
 
-Virtuelles Büro in 3D, in dem KI-Agents am Browserspiel „Düsselfahrt“ arbeiten. Privates Portal für zwei Personen. Stand: Stufe 4.
+Virtuelles, begehbares Büro in 3D, in dem KI-Agents am Browserspiel „Düsselfahrt“ arbeiten. Privates Portal für zwei Personen. Stand: Stufe 4.
 Der Ablauf mit Agents ist mit nachgestellten Antworten geprüft, noch nicht mit der echten Claude API.
 
 Das Spiel selbst ist nicht Teil dieses Repositorys.
@@ -30,6 +30,22 @@ API-Key, Zugangsdaten, Datenbank und Server-Adresse gehören nie in dieses Repos
 - **Neuen Spielstand auf den Server bringen:** `Spielstand einspielen.cmd` doppelklicken, am besten vor jedem größeren
   Auftrag. Das Spiel auf dem PC wird nur gelesen. Freigegebene Änderungen aus dem Büro bleiben erhalten.
 - **Testbetrieb auf dem PC:** `Büro starten.cmd`, http://localhost:5400. Dort arbeitet keine KI.
+
+## Im Büro herumlaufen
+
+Der Kippschalter oben links wechselt zwischen der flachen Ansicht (2D) und dem begehbaren Raum (3D).
+
+| Eingabe | Wirkung |
+|---|---|
+| `W` `A` `S` `D` oder Pfeiltasten | laufen, mit `Umschalt` rennen |
+| Ziehen mit der Maus, Mausrad | umsehen, näher und weiter weg |
+| Klick auf den Boden, eine Person oder ein Schild | dorthin laufen, Personen gleich ansprechen |
+| `E` | ansprechen, noch einmal `E` zum Schreiben; hinsetzen, Kaffee holen, am Automaten spielen |
+| `1`, `2` | winken, tanzen |
+| `Escape` | zurück aus dem Textfeld, dem Automaten oder der Übersicht |
+
+Auf dem Handy gibt es dafür ein Steuerkreuz und Knöpfe. Sind beide im 3D-Raum, sehen sie sich live laufen, sitzen und winken.
+Der Server merkt sich diese Orte nur im Speicher, solange die Verbindung besteht. In der Datenbank stehen sie nicht.
 
 ## Ohne API-Key
 
@@ -98,7 +114,8 @@ eigenes mit Passwort und Einmalcode. Es gibt immer höchstens ein Konto je Rolle
 - `werkstatt/` läuft nur auf dem Server: startet Agents in abgeschotteten Containern, hält den API-Key, zählt die Kosten.
   `anweisungen.ts` sagt den Agents, was sie tun sollen, `sperren.ts` regelt die Dateien, `pruefung/` testet alles auf dem Server
 - `betrieb/` Dienste für den Server, `einrichten.sh` richtet sie ein oder aktualisiert sie
-- `public/` Oberfläche. `buero3d.js` und `bauteile3d.js` bauen das Büro in 3D, `figur.js` und `raum.js` zeichnen die flache Ansicht,
+- `public/` Oberfläche. `buero3d.js` ist der begehbare Raum, `etage.js` der Grundriss mit den Möbeln, `laufen.js`
+  Wege und Hindernisse, `automat.js` das kleine Spiel im Automaten, `bauteile3d.js` Figuren und Schreibtische. `figur.js` und `raum.js` zeichnen die flache Ansicht,
   `punkte.js` die Punktwolken und das Licht. Three.js liegt bei, Lizenz in `three.LICENSE.txt`
 - `pc/` Hooks für die eigenen Claude-Sitzungen, `partner/` Startdatei für den Partner
 - `test/` automatische Tests, Start mit `npm test`

@@ -132,7 +132,7 @@ test('Hook: nur freigegebene Ordner, keine Eingaben oder Befehle', () => {
   assert.equal(fall({ cwd: path.join(tmp, 'privat'), hook_event_name: 'UserPromptSubmit', prompt: 'Büro-Auftrag #12' }).auftrag, undefined);
 });
 
-test('Hooks eintragen und entfernen lässt andere Einstellungen unberührt', () => {
+test('Hooks eintragen und entfernen lässt andere Einstellungen unberührt', async () => {
   const heim = path.join(tmp, 'heim'), datei = path.join(heim, '.claude', 'settings.json'), env = { ...process.env, BUERO_HEIM: heim, BUERO_ADRESSE: 'http://localhost:9' };
   const vorher = { model: 'opus', permissions: { deny: ['Read(x)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'eigener' }] }] } };
   fs.mkdirSync(path.dirname(datei), { recursive: true }); fs.writeFileSync(datei, JSON.stringify(vorher));
@@ -145,6 +145,8 @@ test('Hooks eintragen und entfernen lässt andere Einstellungen unberührt', () 
   assert.equal(r.status, 0); assert.equal(r.stderr, ''); assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /fertig 3 /);
   execFileSync(process.execPath, [skript, 'entfernen'], { env });
   assert.deepEqual(JSON.parse(fs.readFileSync(datei, 'utf8')), vorher);
+  // Die Aufrufe oben halten alles an, auf einem vollen Rechner länger als 5 s. Hier merkt der Test, dass alte Verbindungen inzwischen zu sind.
+  await new Promise(f => setTimeout(f, 200));
 });
 
 test('Kosten: neu begonnene Läufe zählen dazu, Bericht nach Tag, Person, Agent', () => {
