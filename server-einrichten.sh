@@ -34,6 +34,11 @@ EOF
 sshd -t
 systemctl reload ssh
 
+# Namenssuche im lokalen Netz lauscht sonst öffentlich auf Port 5355.
+mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nLLMNR=no\nMulticastDNS=no\n' > /etc/systemd/resolved.conf.d/10-buero.conf
+systemctl try-restart systemd-resolved
+
 systemctl enable --now systemd-timesyncd >/dev/null
 
 echo "== Ergebnis"

@@ -51,6 +51,16 @@ bleiben Passwörter aus. In der Tailscale-Verwaltung beim Server „Disable key 
   Auftrag. Das Spiel auf dem PC wird nur gelesen. Freigegebene Änderungen aus dem Büro bleiben erhalten.
 - **Testbetrieb auf dem PC:** `Büro starten.cmd`, http://localhost:5400. Dort arbeitet keine KI.
 
+## Sicherung
+
+`Sicherung einrichten.cmd` legt auf dem PC eine tägliche Aufgabe an (18 Uhr, wird nachgeholt, wenn der PC aus war). Sie holt Datenbank,
+Spielarchiv und Kostenstand vom Server nach `%USERPROFILE%\Buero-Sicherung`, prüft jede Datei und behält die letzten 14 Stände.
+Der API-Key ist absichtlich nicht dabei. Klappt es mehr als 3 Tage nicht, erscheint ein Hinweis. Verlauf: `protokoll.txt`.
+
+Zurückspielen auf dem Server: Archiv auspacken, Büro mit `docker compose down` anhalten, `buero.sqlite` nach
+`/var/lib/buero-docker/portal/` legen (alte `-wal`- und `-shm`-Dateien entfernen), das Spielarchiv mit
+`git clone --mirror spiel.bundle spiel.git` nach `/var/lib/buero-docker/werkstatt/`, dann `betrieb/einrichten.sh`. Besitzer wie vorher.
+
 ## Im Büro herumlaufen
 
 Der Kippschalter oben links wechselt zwischen der flachen Ansicht (2D) und dem begehbaren Raum (3D).
